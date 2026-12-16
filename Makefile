@@ -72,5 +72,8 @@ test-ci:
 	go tool cover -func=$(COVERAGE_FILE) | tail -n 1
 	@coverage=$$(go tool cover -func=$(COVERAGE_FILE) | awk '/^total:/ {gsub("%", "", $$3); print $$3}'); awk -v coverage="$$coverage" 'BEGIN {if (coverage < $(COVERAGE_MIN)) {printf "coverage %.1f%% is below $(COVERAGE_MIN)%%\n", coverage; exit 1}}'
 
+staticlint:
+	go run ./cmd/staticlint ./...
+
 run:
 	go run ./cmd/server
