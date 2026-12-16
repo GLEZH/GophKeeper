@@ -14,12 +14,13 @@ const conflictSuffix = " (conflict)"
 
 // SyncResult counts what a synchronization did
 //
-// Conflicts counts local changes kept as separate secrets and changes that
-// must wait for the next synchronization
+// Conflicts counts local changes kept as separate secrets, Pending counts local
+// changes that lost a race with another client and wait for the next synchronization
 type SyncResult struct {
 	Pulled    int
 	Pushed    int
 	Conflicts int
+	Pending   int
 }
 
 // Sync downloads the changes made by other clients and uploads the local ones
@@ -118,7 +119,7 @@ func (s *Service) push(ctx context.Context, state *State, result *SyncResult) er
 				continue
 			case errors.Is(err, record.ErrVersionConflict):
 				// Another client changed the record meanwhile, the next pull resolves it
-				result.Conflicts++
+				result.Pending++
 			default:
 				return err
 			}
@@ -132,7 +133,7 @@ func (s *Service) push(ctx context.Context, state *State, result *SyncResult) er
 			result.Pushed++
 		case errors.Is(err, record.ErrVersionConflict):
 			// Another client changed the record meanwhile, the next pull resolves it
-			result.Conflicts++
+			result.Pending++
 		default:
 			return err
 		}

@@ -197,7 +197,7 @@ func TestSyncUploadRace(t *testing.T) {
 		}
 		first.sync(t)
 	}
-	if result := second.sync(t); result != (SyncResult{Conflicts: 2}) {
+	if result := second.sync(t); result != (SyncResult{Pending: 2}) {
 		t.Fatalf("second Sync() = %+v", result)
 	}
 	if result := second.sync(t); result != (SyncResult{Pulled: 2, Pushed: 1, Conflicts: 1}) {
