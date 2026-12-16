@@ -13,7 +13,7 @@
 - бинарный протокол gRPC поверх TLS;
 - CLI-клиент под Linux, Windows и macOS с командой `version` (версия, дата сборки, коммит).
 
-## Быстрый старт
+## Cтарт
 
 Нужны Go 1.26 и Docker.
 
@@ -46,13 +46,6 @@ export GOPHKEEPER_CA_FILE=certs/cert.pem
 ./bin/gophkeeper list
 ./bin/gophkeeper get github
 ./bin/gophkeeper get key -o id_ed25519
-```
-
-Полный стек в Docker (сервер без TLS, только для разработки):
-
-```bash
-AUTH_SECRET=secret docker compose up --build
-./bin/gophkeeper -insecure register -l gopher
 ```
 
 ## Команды клиента

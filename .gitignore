@@ -28,5 +28,3 @@ coverage.out
 certs/
 
 .env
-
-.env.dev
