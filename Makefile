@@ -27,6 +27,9 @@ export AUTH_SECRET
 develop:
 	go mod download
 
+proto:
+	go generate ./api
+
 local:
 	docker compose -f docker-compose.dev.yml up --force-recreate --build
 
