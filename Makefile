@@ -36,6 +36,9 @@ local:
 local-down:
 	docker compose -f docker-compose.dev.yml down
 
+migrate:
+	go run ./cmd/migrate -d "$(DATABASE_URI)" up
+
 test:
 	go test -race -count=1 ./...
 
