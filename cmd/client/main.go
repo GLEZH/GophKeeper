@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/GLEZH/GophKeeper/internal/app"
+	"github.com/GLEZH/GophKeeper/internal/app/client"
 	"github.com/GLEZH/GophKeeper/internal/config"
 	"github.com/GLEZH/GophKeeper/internal/presenter/cli"
 )
@@ -41,7 +41,7 @@ func run(args []string, in *os.File, out, prompts io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	build := cli.Build{Version: buildVersion, Date: buildDate, Commit: buildCommit}
-	application := app.NewClient(cfg, build, in, out, prompts)
+	application := client.New(cfg, build, in, out, prompts)
 	defer application.Close()
 	return application.Run(ctx, command)
 }

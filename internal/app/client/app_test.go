@@ -1,4 +1,4 @@
-package app
+package client
 
 import (
 	"bytes"
@@ -123,9 +123,9 @@ func (d device) run(args ...string) (string, error) {
 	}
 	defer input.Close()
 	var output, prompts bytes.Buffer
-	client := NewClient(d.cfg, cli.Build{Version: "test"}, input, &output, &prompts)
-	defer client.Close()
-	err = client.Run(context.Background(), args)
+	application := New(d.cfg, cli.Build{Version: "test"}, input, &output, &prompts)
+	defer application.Close()
+	err = application.Run(context.Background(), args)
 	return output.String(), err
 }
 
@@ -138,7 +138,7 @@ func (d device) mustRun(args ...string) string {
 	return output
 }
 
-func TestClient(t *testing.T) {
+func TestApp(t *testing.T) {
 	address := startKeeper(t)
 	newDevice := func() device {
 		return device{t: t, cfg: &config.Client{ServerAddress: address, DataDir: filepath.Join(t.TempDir(), "vault"), Insecure: true, Password: "master password"}}

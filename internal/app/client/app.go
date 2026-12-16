@@ -1,4 +1,5 @@
-package app
+// Package client wires the GophKeeper command line client from its parts
+package client
 
 import (
 	"context"
@@ -14,30 +15,30 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/usecase/vault"
 )
 
-// Client is the GophKeeper command line application
-type Client struct {
+// App is the GophKeeper command line application
+type App struct {
 	cli    *cli.CLI
 	server *remote.Client
 }
 
-// NewClient builds the command line application
+// New builds the command line application
 //
 // Answers are read from in, results are printed to out and questions to prompts
-func NewClient(cfg *config.Client, build cli.Build, in *os.File, out, prompts io.Writer) *Client {
+func New(cfg *config.Client, build cli.Build, in *os.File, out, prompts io.Writer) *App {
 	server := remote.NewClient(cfg.ServerAddress, cfg.CAFile, cfg.Insecure)
 	service := vault.NewService(server, filestore.New(cfg.DataDir), crypto.NewKeyDeriver(), crypto.NewCipher(), codec.New())
-	return &Client{
+	return &App{
 		cli:    cli.New(service, cli.NewTerminal(in, prompts), out, build, cfg.Password),
 		server: server,
 	}
 }
 
 // Run executes one command
-func (c *Client) Run(ctx context.Context, args []string) error {
-	return c.cli.Run(ctx, args)
+func (a *App) Run(ctx context.Context, args []string) error {
+	return a.cli.Run(ctx, args)
 }
 
 // Close closes the connection to the server
-func (c *Client) Close() error {
-	return c.server.Close()
+func (a *App) Close() error {
+	return a.server.Close()
 }

@@ -1,5 +1,5 @@
-// Package app wires the server and the client from their parts
-package app
+// Package server wires the GophKeeper server from its parts
+package server
 
 import (
 	"context"
@@ -23,16 +23,16 @@ import (
 // shutdownTimeout limits how long the server waits for active requests
 const shutdownTimeout = 10 * time.Second
 
-// Server is the GophKeeper server application
-type Server struct {
+// App is the GophKeeper server application
+type App struct {
 	grpc    *grpc.Server
 	address string
 	db      *postgres.Database
 	log     *zap.Logger
 }
 
-// NewServer connects to the database, applies migrations and builds the gRPC server
-func NewServer(ctx context.Context, cfg *config.Server) (*Server, error) {
+// New connects to the database, applies migrations and builds the gRPC server
+func New(ctx context.Context, cfg *config.Server) (*App, error) {
 	if cfg == nil || strings.TrimSpace(cfg.RunAddress) == "" {
 		return nil, errors.New("run address is empty")
 	}
@@ -75,7 +75,7 @@ func NewServer(ctx context.Context, cfg *config.Server) (*Server, error) {
 	recordService := records.NewService(store)
 	api := grpcapi.NewServer(authService, recordService, tokens, sugar)
 
-	return &Server{
+	return &App{
 		grpc:    api.GRPC(options...),
 		address: cfg.RunAddress,
 		db:      database,
@@ -84,19 +84,19 @@ func NewServer(ctx context.Context, cfg *config.Server) (*Server, error) {
 }
 
 // Run serves requests until the context is cancelled
-func (s *Server) Run(ctx context.Context) error {
-	listener, err := net.Listen("tcp", s.address)
+func (a *App) Run(ctx context.Context) error {
+	listener, err := net.Listen("tcp", a.address)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	s.log.Sugar().Infow("server started", "address", listener.Addr().String())
-	return s.serve(ctx, listener)
+	a.log.Sugar().Infow("server started", "address", listener.Addr().String())
+	return a.serve(ctx, listener)
 }
 
-func (s *Server) serve(ctx context.Context, listener net.Listener) error {
+func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
-		err := s.grpc.Serve(listener)
+		err := a.grpc.Serve(listener)
 		// A stop that comes before the first accepted connection is a regular shutdown
 		if errors.Is(err, grpc.ErrServerStopped) {
 			return nil
@@ -107,14 +107,14 @@ func (s *Server) serve(ctx context.Context, listener net.Listener) error {
 		<-groupCtx.Done()
 		stopped := make(chan struct{})
 		go func() {
-			s.grpc.GracefulStop()
+			a.grpc.GracefulStop()
 			close(stopped)
 		}()
 		select {
 		case <-stopped:
 		case <-time.After(shutdownTimeout):
 			// Hung requests are dropped so the process can still exit
-			s.grpc.Stop()
+			a.grpc.Stop()
 		}
 		return nil
 	})
@@ -122,9 +122,9 @@ func (s *Server) serve(ctx context.Context, listener net.Listener) error {
 }
 
 // Close releases the database connections and flushes the log
-func (s *Server) Close() error {
-	if s.db != nil {
-		s.db.Close()
+func (a *App) Close() error {
+	if a.db != nil {
+		a.db.Close()
 	}
-	return s.log.Sync()
+	return a.log.Sync()
 }

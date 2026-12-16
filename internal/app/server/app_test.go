@@ -1,4 +1,4 @@
-package app
+package server
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 
 const testSchema = "gophkeeper_app_test"
 
-func TestNewServerValidation(t *testing.T) {
+func TestNewValidation(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.pem")
 	tests := []struct {
 		name string
@@ -38,16 +38,16 @@ func TestNewServerValidation(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if server, err := NewServer(context.Background(), test.cfg); err == nil {
+			if server, err := New(context.Background(), test.cfg); err == nil {
 				_ = server.Close()
-				t.Fatal("NewServer() error = nil")
+				t.Fatal("New() error = nil")
 			}
 		})
 	}
 }
 
-func TestServerServe(t *testing.T) {
-	server := &Server{grpc: grpc.NewServer(), log: zap.NewNop()}
+func TestAppServe(t *testing.T) {
+	server := &App{grpc: grpc.NewServer(), log: zap.NewNop()}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -69,14 +69,14 @@ func TestServerServe(t *testing.T) {
 	}
 }
 
-func TestServerRunListenError(t *testing.T) {
-	server := &Server{grpc: grpc.NewServer(), address: "invalid address", log: zap.NewNop()}
+func TestAppRunListenError(t *testing.T) {
+	server := &App{grpc: grpc.NewServer(), address: "invalid address", log: zap.NewNop()}
 	if err := server.Run(context.Background()); err == nil {
 		t.Fatal("Run() error = nil")
 	}
 }
 
-func TestServer(t *testing.T) {
+func TestApp(t *testing.T) {
 	uri := testDatabaseURI(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -86,9 +86,9 @@ func TestServer(t *testing.T) {
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(context.Background(), &config.Server{RunAddress: address, DatabaseURI: uri, AuthSecret: "secret"})
+	server, err := New(context.Background(), &config.Server{RunAddress: address, DatabaseURI: uri, AuthSecret: "secret"})
 	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
+		t.Fatalf("New() error = %v", err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
 	ctx, cancel := context.WithCancel(context.Background())

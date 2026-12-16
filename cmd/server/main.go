@@ -10,7 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/GLEZH/GophKeeper/internal/app"
+	"github.com/GLEZH/GophKeeper/internal/app/server"
 	"github.com/GLEZH/GophKeeper/internal/config"
 )
 
@@ -34,7 +34,7 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	application, err := app.NewServer(ctx, cfg)
+	application, err := server.New(ctx, cfg)
 	if err != nil {
 		return err
 	}
