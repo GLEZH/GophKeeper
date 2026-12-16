@@ -37,10 +37,19 @@ proto:
 build-dev:
 	mkdir -p bin
 	go build -o ./bin/gophkeeper-server ./cmd/server
+	go build -o ./bin/gophkeeper ./cmd/client
 
 build:
 	mkdir -p bin
 	go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-server ./cmd/server
+	go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper ./cmd/client
+
+build-client:
+	mkdir -p bin
+	GOOS=linux GOARCH=amd64 go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-linux-amd64 ./cmd/client
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-windows-amd64.exe ./cmd/client
+	GOOS=darwin GOARCH=amd64 go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-darwin-amd64 ./cmd/client
+	GOOS=darwin GOARCH=arm64 go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-darwin-arm64 ./cmd/client
 
 cert:
 	mkdir -p certs
