@@ -3,6 +3,10 @@
 COVERAGE_FILE = coverage.out
 COVERAGE_PACKAGES = ./internal/...,./cmd/...
 COVERAGE_MIN = 70
+BUILD_VERSION ?= $(shell git describe --tags --always --dirty)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+BUILD_COMMIT ?= $(shell git rev-parse --short HEAD)
+BUILD_LDFLAGS = -X main.buildVersion=$(BUILD_VERSION) -X main.buildDate=$(BUILD_DATE) -X main.buildCommit=$(BUILD_COMMIT)
 
 DB_HOST ?= localhost
 DB_PORT ?= 5432
@@ -30,6 +34,18 @@ develop:
 proto:
 	go generate ./api
 
+build-dev:
+	mkdir -p bin
+	go build -o ./bin/gophkeeper-server ./cmd/server
+
+build:
+	mkdir -p bin
+	go build -ldflags "$(BUILD_LDFLAGS)" -o ./bin/gophkeeper-server ./cmd/server
+
+cert:
+	mkdir -p certs
+	cd certs && go run "$$(go env GOROOT)/src/crypto/tls/generate_cert.go" --host localhost,127.0.0.1 --ecdsa-curve P256
+
 local:
 	docker compose -f docker-compose.dev.yml up --force-recreate --build
 
@@ -46,3 +62,6 @@ test-ci:
 	go test -race -coverpkg=$(COVERAGE_PACKAGES) -coverprofile=$(COVERAGE_FILE) -covermode=atomic -count=1 ./...
 	go tool cover -func=$(COVERAGE_FILE) | tail -n 1
 	@coverage=$$(go tool cover -func=$(COVERAGE_FILE) | awk '/^total:/ {gsub("%", "", $$3); print $$3}'); awk -v coverage="$$coverage" 'BEGIN {if (coverage < $(COVERAGE_MIN)) {printf "coverage %.1f%% is below $(COVERAGE_MIN)%%\n", coverage; exit 1}}'
+
+run:
+	go run ./cmd/server
