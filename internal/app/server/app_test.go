@@ -111,7 +111,9 @@ func TestApp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	client := pb.NewKeeperServiceClient(connection)
-	callCtx, callCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// The deadline only guards against a hang: every Register and Login runs bcrypt
+	// with the default cost, which is slow under the race detector on CI runners
+	callCtx, callCancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer callCancel()
 
 	registered, err := client.Register(callCtx, pb.RegisterRequest_builder{Login: "gopher", Password: "auth-key"}.Build(), grpc.WaitForReady(true))
