@@ -28,7 +28,6 @@ const (
 	errorDomain = "gophkeeper"
 )
 
-// reasons maps the reasons sent by the server back to the domain errors
 var reasons = map[string]error{
 	pb.ErrorReason_ERROR_REASON_INVALID_INPUT.String():          user.ErrInvalidInput,
 	pb.ErrorReason_ERROR_REASON_LOGIN_TOO_LONG.String():         user.ErrLoginTooLong,
@@ -44,10 +43,7 @@ var reasons = map[string]error{
 	pb.ErrorReason_ERROR_REASON_VERSION_CONFLICT.String():       record.ErrVersionConflict,
 }
 
-// serverError is an error answered by the server
-//
-// The message is meant for the user, errors.Is matches the domain error and the
-// original gRPC status stays in the chain for diagnostics
+// serverError keeps the original gRPC status behind a domain error
 type serverError struct {
 	err    error
 	status error
@@ -61,10 +57,7 @@ func (e *serverError) Unwrap() []error {
 	return []error{e.err, e.status}
 }
 
-// Client calls the KeeperService of a server
-//
-// The connection is set up by the first call, so commands that work offline do
-// not depend on the network settings. The client must not be used concurrently
+// Client calls the KeeperService, connects on the first call and is not safe for concurrent use
 type Client struct {
 	address string
 	caFile  string
@@ -72,9 +65,7 @@ type Client struct {
 	api     pb.KeeperServiceClient
 }
 
-// NewClient creates a client for the server address
-//
-// The connection always uses TLS with the system certificates, caFile adds a trusted certificate
+// NewClient creates a TLS client, caFile adds a trusted certificate to the system ones
 func NewClient(address, caFile string) *Client {
 	return &Client{address: address, caFile: caFile}
 }
@@ -232,12 +223,7 @@ func toRecord(info *pb.RecordInfo) record.Record {
 	}
 }
 
-// domainError turns a gRPC status back into the domain error it was made from
-//
-// The reason in the status details names the error. A status without a reason
-// is matched by its code only, the text of the message is never parsed. The
-// meaning of an authentication failure without a reason depends on the method,
-// so the caller names it
+// domainError maps a gRPC status to a domain error by its reason or, without one, by its code
 func domainError(err error, unauthenticated error) error {
 	answer := status.Convert(err)
 	if known, ok := reasons[reason(answer)]; ok {
@@ -266,7 +252,6 @@ func domainError(err error, unauthenticated error) error {
 	return &serverError{err: known, status: err}
 }
 
-// reason returns the reason of the ErrorInfo details sent by the GophKeeper server
 func reason(answer *status.Status) string {
 	for _, detail := range answer.Details() {
 		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == errorDomain {

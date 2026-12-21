@@ -6,7 +6,6 @@ import (
 	"io"
 )
 
-// notAvailable replaces the fields that were not set at build time
 const notAvailable = "N/A"
 
 // Info describes a binary, the values are set with -ldflags at build time

@@ -15,9 +15,7 @@ const (
 	defaultDatabaseSSLMode = "disable"
 )
 
-// Server contains the server settings
-//
-// CertFile and KeyFile are required: the server accepts only TLS connections
+// Server contains the server settings, the TLS files are required
 type Server struct {
 	RunAddress  string
 	DatabaseURI string
@@ -26,9 +24,7 @@ type Server struct {
 	KeyFile     string
 }
 
-// NewServer parses the server settings
-//
-// A flag wins over the environment variable, which wins over the default value
+// NewServer parses the server settings, flags win over the environment
 func NewServer(args []string) (*Server, error) {
 	cfg := &Server{}
 	flags := flag.NewFlagSet("gophkeeper-server", flag.ContinueOnError)
@@ -46,9 +42,7 @@ func NewServer(args []string) (*Server, error) {
 	return cfg, nil
 }
 
-// DatabaseURIFromEnv builds a connection string from the DB_* environment variables
-//
-// It returns an empty string when DB_USER, DB_TABLE_NAME or DB_PORT is missing
+// DatabaseURIFromEnv builds a connection string from the DB_* variables or returns an empty string
 func DatabaseURIFromEnv() string {
 	user, name, port := os.Getenv("DB_USER"), os.Getenv("DB_TABLE_NAME"), os.Getenv("DB_PORT")
 	if user == "" || name == "" || port == "" {
@@ -76,10 +70,7 @@ func DatabaseURIFromEnv() string {
 	return uri.String()
 }
 
-// fromEnv returns the value of an environment variable or the fallback when it is not set
-//
-// The result is used as the default value of a flag, so a flag given on the
-// command line still wins over the environment
+// fromEnv returns an environment variable or the fallback when it is not set
 func fromEnv(key, fallback string) string {
 	if value, ok := os.LookupEnv(key); ok {
 		return value

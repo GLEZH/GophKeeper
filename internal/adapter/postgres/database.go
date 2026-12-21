@@ -70,10 +70,7 @@ func (d *Database) Down(ctx context.Context) error {
 	})
 }
 
-// runMigrations creates a goose provider for one run
-//
-// The provider keeps the dialect and the migration files in itself, so
-// concurrent runs do not share the global state of the goose package
+// runMigrations runs an action on its own goose provider instead of the global goose state
 func (d *Database) runMigrations(action func(*goose.Provider) error) error {
 	files, err := fs.Sub(migrations, migrationsDir)
 	if err != nil {

@@ -85,8 +85,7 @@ func (f *fakeKeeper) ListChanges(ctx context.Context, request *pb.ListChangesReq
 	return pb.ListChangesResponse_builder{Records: []*pb.RecordInfo{f.info()}, Revision: 9}.Build(), f.err
 }
 
-// startKeeper serves the fake over TLS and returns its address with the trusted certificate file
-// rejected builds a status like the server does: with the reason in the details
+// rejected builds a status with a reason like the server does
 func rejected(t *testing.T, code codes.Code, reason pb.ErrorReason, message string) error {
 	t.Helper()
 	answer, err := status.New(code, message).WithDetails(&errdetails.ErrorInfo{Reason: reason.String(), Domain: errorDomain})
@@ -96,6 +95,7 @@ func rejected(t *testing.T, code codes.Code, reason pb.ErrorReason, message stri
 	return answer.Err()
 }
 
+// startKeeper serves the fake over TLS and returns its address and certificate file
 func startKeeper(t *testing.T, keeper *fakeKeeper) (string, string) {
 	t.Helper()
 	certFile, keyFile := tlstest.Files(t)

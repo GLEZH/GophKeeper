@@ -111,8 +111,7 @@ func TestApp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	client := pb.NewKeeperServiceClient(connection)
-	// The deadline only guards against a hang: every Register and Login runs bcrypt
-	// with the default cost, which is slow under the race detector on CI runners
+	// bcrypt is slow under the race detector, so the deadline only guards against a hang
 	callCtx, callCancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer callCancel()
 

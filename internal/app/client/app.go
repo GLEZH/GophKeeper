@@ -23,8 +23,6 @@ type App struct {
 }
 
 // New builds the command line application
-//
-// Answers are read from in, results are printed to out and questions to prompts
 func New(cfg *config.Client, build buildinfo.Info, in *os.File, out, prompts io.Writer) *App {
 	server := remote.NewClient(cfg.ServerAddress, cfg.CAFile)
 	service := vault.NewService(server, filestore.New(cfg.DataDir), crypto.NewKeyDeriver(), crypto.NewCipher(), codec.New())

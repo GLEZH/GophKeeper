@@ -19,14 +19,13 @@ import (
 // ErrorDomain is the domain of the google.rpc.ErrorInfo details sent with rejected requests
 const ErrorDomain = "gophkeeper"
 
-// rejection is a domain error caused by the client with the status that reports it
 type rejection struct {
 	err    error
 	code   codes.Code
 	reason pb.ErrorReason
 }
 
-// rejections lists the domain errors that are answered with a reason instead of an internal error
+// rejections lists the domain errors caused by the client
 var rejections = []rejection{
 	{err: user.ErrInvalidInput, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_INVALID_INPUT},
 	{err: user.ErrLoginTooLong, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_LOGIN_TOO_LONG},
@@ -82,10 +81,7 @@ func (s *Server) GRPC(options ...grpc.ServerOption) *grpc.Server {
 	return server
 }
 
-// statusError maps domain errors to gRPC codes
-//
-// Any other error is a server failure: the client gets a generic message and
-// the logging interceptor writes the cause
+// statusError maps domain errors to statuses with reasons and any other error to an internal error
 func (s *Server) statusError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -104,7 +100,7 @@ func (s *Server) statusError(err error) error {
 	return &internalError{cause: err}
 }
 
-// rejected builds a status with a readable message and the reason in the details
+// rejected builds a status with the reason in its details
 func rejected(known rejection) error {
 	plain := status.New(known.code, known.err.Error())
 	detailed, err := plain.WithDetails(&errdetails.ErrorInfo{Reason: known.reason.String(), Domain: ErrorDomain})

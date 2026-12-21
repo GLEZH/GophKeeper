@@ -12,10 +12,7 @@ import (
 // conflictSuffix is added to the name of a local change that lost to a server change
 const conflictSuffix = " (conflict)"
 
-// SyncResult counts what a synchronization did
-//
-// Conflicts counts local changes kept as separate secrets, Pending counts local
-// changes that lost a race with another client and wait for the next synchronization
+// SyncResult counts pulled, pushed, conflicting and pending changes
 type SyncResult struct {
 	Pulled    int
 	Pushed    int
@@ -23,11 +20,7 @@ type SyncResult struct {
 	Pending   int
 }
 
-// Sync downloads the changes made by other clients and uploads the local ones
-//
-// When a secret was changed both locally and on the server, the server version
-// wins and the local one is kept as a new secret with a name suffix, so no data
-// is lost. The progress made before an error is saved
+// Sync pulls remote changes and pushes local ones, keeping a conflicting local change as a separate secret
 func (s *Service) Sync(ctx context.Context, password string) (SyncResult, error) {
 	state, keys, err := s.unlock(password)
 	if err != nil {

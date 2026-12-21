@@ -84,10 +84,7 @@ message ListChangesResponse {
   int64 revision = 2;
 }
 
-// ErrorReason is the machine-readable cause of a rejected request
-//
-// The server sends its name in google.rpc.ErrorInfo.reason of the status details
-// with the domain "gophkeeper", the status message is meant only for people
+// ErrorReason is sent as google.rpc.ErrorInfo.reason with the domain "gophkeeper"
 enum ErrorReason {
   ERROR_REASON_UNSPECIFIED = 0;
   // login or password is empty or the password is too long

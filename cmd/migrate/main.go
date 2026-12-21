@@ -21,17 +21,14 @@ const (
 	actionDown = "down"
 )
 
-// migrator applies and rolls back the migrations of one database
 type migrator interface {
 	Migrate(ctx context.Context) error
 	Down(ctx context.Context) error
 	Close()
 }
 
-// opener connects to the database with the given connection string
 type opener func(ctx context.Context, uri string) (migrator, error)
 
-// command is a parsed command line
 type command struct {
 	uri    string
 	action string
@@ -48,7 +45,6 @@ func main() {
 	}
 }
 
-// run parses the arguments and performs the requested action
 func run(ctx context.Context, args []string, output io.Writer, open opener) error {
 	parsed, err := parseArgs(args, output)
 	if err != nil {
@@ -65,9 +61,7 @@ func run(ctx context.Context, args []string, output io.Writer, open opener) erro
 	return database.Migrate(ctx)
 }
 
-// parseArgs reads the connection string and the action, "up" when the action is omitted
-//
-// The -d flag wins over DATABASE_URI, which wins over the DB_* variables
+// parseArgs reads the database URI and the action, up by default
 func parseArgs(args []string, output io.Writer) (command, error) {
 	uri := os.Getenv("DATABASE_URI")
 	if uri == "" {

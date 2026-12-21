@@ -49,7 +49,6 @@ func (c *testClient) sync(t *testing.T) SyncResult {
 	return result
 }
 
-// texts returns the text of every secret by name
 func (c *testClient) texts(t *testing.T) map[string]string {
 	t.Helper()
 	items, err := c.service.List(testPassword)

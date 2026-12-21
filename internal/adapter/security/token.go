@@ -27,9 +27,7 @@ type TokenManager struct {
 	now    func() time.Time
 }
 
-// NewTokenManager creates a token manager with an HMAC secret
-//
-// A secret shorter than MinSecretLength or made of a few repeated characters is rejected
+// NewTokenManager creates a token manager and rejects a weak secret
 func NewTokenManager(secret string) (*TokenManager, error) {
 	if err := CheckSecret(secret); err != nil {
 		return nil, err

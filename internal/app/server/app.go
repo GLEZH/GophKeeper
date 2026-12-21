@@ -20,7 +20,6 @@ import (
 	"google.golang.org/grpc"
 )
 
-// shutdownTimeout limits how long the server waits for active requests
 const shutdownTimeout = 10 * time.Second
 
 // App is the GophKeeper server application
@@ -31,9 +30,7 @@ type App struct {
 	log     *zap.Logger
 }
 
-// New connects to the database, applies migrations and builds the gRPC server
-//
-// The logger belongs to the caller, which flushes it, a nil logger discards the messages
+// New connects to the database, applies migrations and builds the gRPC server, a nil logger discards messages
 func New(ctx context.Context, cfg *config.Server, logger *zap.Logger) (*App, error) {
 	if logger == nil {
 		logger = zap.NewNop()

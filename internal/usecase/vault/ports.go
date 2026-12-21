@@ -7,19 +7,13 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
 )
 
-// Keys are derived from the login and the master password
-//
-// Auth is sent to the server instead of the master password, Encryption never leaves the client
+// Keys are derived from the login and the master password, only Auth is sent to the server
 type Keys struct {
 	Auth       string
 	Encryption []byte
 }
 
-// Entry is an encrypted record kept in the local vault
-//
-// Version is the last server version known to the client, zero for a record
-// that was never uploaded. Dirty marks a local change that was not uploaded
-// yet, Deleted marks a record removed locally but not on the server
+// Entry is a local encrypted record, Version is the last known server version and Dirty marks an unsent change
 type Entry struct {
 	ID      record.ID
 	Payload []byte
@@ -28,11 +22,7 @@ type Entry struct {
 	Deleted bool
 }
 
-// State is the content of the local vault
-//
-// KeyCheck is a value sealed with the encryption key, it tells a wrong master
-// password from a right one without the server. Revision is the last server
-// revision received by the client
+// State is the local vault, KeyCheck detects a wrong master password without the server
 type State struct {
 	Login    string
 	Token    string

@@ -2,7 +2,6 @@ package vault
 
 import "errors"
 
-// Errors of the local vault, the validation errors of a secret are in the domain package secret
 var (
 	// ErrNotFound reports a missing secret
 	ErrNotFound = errors.New("secret not found")

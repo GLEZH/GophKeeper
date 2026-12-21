@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// fakeMigrator remembers the actions that were called
 type fakeMigrator struct {
 	actions []string
 	err     error

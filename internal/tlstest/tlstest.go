@@ -16,9 +16,7 @@ import (
 	"time"
 )
 
-// Files writes a self-signed certificate for localhost and 127.0.0.1 with its private key
-//
-// The certificate is its own CA, so a client trusts the server when it is given certFile
+// Files writes a self-signed certificate for localhost and 127.0.0.1 with its key
 func Files(t testing.TB) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

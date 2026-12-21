@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// pipeTerminal creates a terminal that reads the given input from a pipe
 func pipeTerminal(t *testing.T, input string) (*Terminal, *bytes.Buffer) {
 	t.Helper()
 	reader, writer, err := os.Pipe()

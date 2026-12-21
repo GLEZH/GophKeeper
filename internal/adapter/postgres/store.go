@@ -56,9 +56,7 @@ func (s *Store) FindByLogin(ctx context.Context, login string) (user.User, error
 	return found, nil
 }
 
-// Save creates a record when version is zero or replaces the payload of the given version
-//
-// The returned record has the new version and revision and no payload
+// Save creates a record at version zero or replaces the payload of the given version
 func (s *Store) Save(ctx context.Context, userID user.ID, id record.ID, payload []byte, version int64) (record.Record, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
@@ -93,9 +91,7 @@ func (s *Store) Save(ctx context.Context, userID user.ID, id record.ID, payload 
 	return saved, nil
 }
 
-// Delete replaces the payload of the given version with a deletion mark
-//
-// Deleting an already deleted record returns its current state
+// Delete marks the given version of a record as deleted
 func (s *Store) Delete(ctx context.Context, userID user.ID, id record.ID, version int64) (record.Record, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
@@ -149,7 +145,7 @@ func (s *Store) Get(ctx context.Context, userID user.ID, id record.ID) (record.R
 func (s *Store) Changes(ctx context.Context, userID user.ID, since int64) ([]record.Record, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	// The revision is read first: a change committed in between is listed again by the next call instead of being skipped
+	// Reading the revision first makes a concurrent change appear in the next call instead of being skipped
 	var revision int64
 	err := s.pool.QueryRow(ctx, `SELECT revision FROM users WHERE id = $1`, userID).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -179,10 +175,7 @@ func (s *Store) Changes(ctx context.Context, userID user.ID, since int64) ([]rec
 	return items, revision, nil
 }
 
-// nextRevision advances the revision of a user
-//
-// The updated row stays locked until the transaction ends, so changes of one
-// user are applied one by one and their revisions are committed in order
+// nextRevision increments the user revision and locks the user row until the transaction ends
 func nextRevision(ctx context.Context, tx pgx.Tx, userID user.ID) (int64, error) {
 	var revision int64
 	err := tx.QueryRow(ctx, `UPDATE users SET revision = revision + 1 WHERE id = $1 RETURNING revision`, userID).Scan(&revision)

@@ -10,9 +10,7 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
 )
 
-// Credentials is a login and password pair sent by a client
-//
-// The password is the authentication key derived from the master password on the client
+// Credentials is a login with the authentication key derived from the master password
 type Credentials struct {
 	Login    string
 	Password string

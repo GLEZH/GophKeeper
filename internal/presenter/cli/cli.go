@@ -78,9 +78,7 @@ type CLI struct {
 	password string
 }
 
-// New creates a command line interface
-//
-// A non-empty password is used as the master password instead of asking the user
+// New creates a command line interface, a non-empty password replaces the master password question
 func New(vault vaultService, prompt prompter, out io.Writer, build buildinfo.Info, password string) *CLI {
 	return &CLI{vault: vault, prompt: prompt, out: out, build: build, password: password}
 }
@@ -151,7 +149,6 @@ func reference(leading string, flags *flag.FlagSet) (string, error) {
 	}
 }
 
-// splitReference takes a secret name or ID that stands before the flags
 func splitReference(args []string) (string, []string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		return args[0], args[1:]

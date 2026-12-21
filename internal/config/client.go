@@ -10,9 +10,7 @@ import (
 
 const clientDirName = "gophkeeper"
 
-// Client contains the client settings
-//
-// Password is the master password taken from the environment, an empty value means asking the user
+// Client contains the client settings, an empty Password means asking the user
 type Client struct {
 	ServerAddress string
 	DataDir       string
@@ -20,10 +18,7 @@ type Client struct {
 	Password      string
 }
 
-// NewClient parses the client settings and returns the arguments that follow the flags
-//
-// A flag wins over the environment variable, which wins over the default value.
-// The vault is kept in the user configuration directory unless another directory is set
+// NewClient parses the client settings and returns the remaining arguments, flags win over the environment
 func NewClient(args []string) (*Client, []string, error) {
 	cfg := &Client{Password: os.Getenv("GOPHKEEPER_PASSWORD")}
 	flags := flag.NewFlagSet("gophkeeper", flag.ContinueOnError)

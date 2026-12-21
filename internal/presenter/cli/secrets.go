@@ -18,11 +18,11 @@ import (
 
 const (
 	outputFileMode = 0o600
-	// maxFileSize limits a file read into a secret, a larger one cannot fit into a record anyway
+	// maxFileSize limits a file read into a secret by the record size limit
 	maxFileSize = record.MaxPayloadSize
 )
 
-// kindFlags lists the flags that make sense for every kind of secret
+// kindFlags lists the flags allowed for each kind of secret
 var kindFlags = map[secret.Kind][]string{
 	secret.KindCredentials: {"name", "meta", "login", "password"},
 	secret.KindText:        {"name", "meta", "text", "file"},
@@ -30,11 +30,7 @@ var kindFlags = map[secret.Kind][]string{
 	secret.KindCard:        {"name", "meta", "number", "holder", "expiry", "cvv"},
 }
 
-// secretFlags holds the values of the flags shared by add and edit
-//
-// The password, the card number and the CVV are never taken from arguments:
-// they would stay in the shell history and in the process list. Edit has
-// boolean flags that ask for new values instead
+// secretFlags holds the add and edit flags, secret values are only asked so they never appear in arguments
 type secretFlags struct {
 	name, meta     string
 	login          string
@@ -74,7 +70,6 @@ func (f *secretFlags) collect(flags *flag.FlagSet, kind secret.Kind) error {
 	return nil
 }
 
-// apply copies the values of the set flags into a secret
 func (f *secretFlags) apply(value *secret.Secret) error {
 	if f.set["name"] {
 		value.Name = f.name
@@ -129,10 +124,7 @@ func (c *CLI) askChanged(ctx context.Context, f *secretFlags, value *secret.Secr
 	return nil
 }
 
-// readSecretFile reads a file of at most maxFileSize bytes
-//
-// The limit is checked while reading, so a huge file or a device like
-// /dev/zero does not exhaust the memory
+// readSecretFile reads a file of at most maxFileSize bytes without loading a larger one into memory
 func readSecretFile(path string) ([]byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -149,10 +141,7 @@ func readSecretFile(path string) ([]byte, error) {
 	return content, nil
 }
 
-// writePrivateFile replaces a file with new content readable only by the owner
-//
-// The data goes to a new temporary file that is renamed over the target, so the
-// permissions of an existing file are never reused and a failed write leaves it intact
+// writePrivateFile atomically replaces a file with a new one readable only by the owner
 func writePrivateFile(path string, data []byte) (err error) {
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {

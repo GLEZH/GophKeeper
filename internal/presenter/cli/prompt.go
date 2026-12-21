@@ -12,10 +12,7 @@ import (
 	"golang.org/x/term"
 )
 
-// Terminal asks the user for input
-//
-// A question interrupted by a cancelled context leaves its read unfinished, so
-// the terminal refuses further questions after that
+// Terminal asks the user for input and refuses further questions after a cancelled one
 type Terminal struct {
 	in          *os.File
 	reader      *bufio.Reader
@@ -34,9 +31,7 @@ func (t *Terminal) Line(ctx context.Context, label string) (string, error) {
 	return t.await(ctx, t.readLine, func() {})
 }
 
-// Secret asks a question and reads the answer without showing it
-//
-// The answer is read as a plain line when the input is not a terminal
+// Secret reads an answer without echo, or as a plain line when the input is not a terminal
 func (t *Terminal) Secret(ctx context.Context, label string) (string, error) {
 	fmt.Fprint(t.out, label)
 	fd := int(t.in.Fd())

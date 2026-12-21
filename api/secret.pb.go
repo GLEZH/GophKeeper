@@ -20,9 +20,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Secret is the plaintext form of a record payload
-//
-// Clients serialize and encrypt it before upload, so the server never sees its fields
+// Secret is the plaintext of a record payload, clients encrypt it before upload
 type Secret struct {
 	state               protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Name     string                 `protobuf:"bytes,1,opt,name=name,proto3"`

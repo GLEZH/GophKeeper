@@ -98,7 +98,7 @@ func (k *memoryKeeper) store(id string, payload []byte, version int64, deleted b
 	return info
 }
 
-// startKeeper serves the in-memory keeper over TLS and returns its address with the trusted certificate file
+// startKeeper serves memoryKeeper over TLS and returns its address and certificate file
 func startKeeper(t *testing.T) (string, string) {
 	t.Helper()
 	certFile, keyFile := tlstest.Files(t)
@@ -128,7 +128,7 @@ func (d device) run(args ...string) (string, error) {
 	return d.answer("", args...)
 }
 
-// answer runs a command that reads the given answers from its input, one per line
+// answer runs a command with the given lines on its input
 func (d device) answer(answers string, args ...string) (string, error) {
 	d.t.Helper()
 	path := filepath.Join(d.t.TempDir(), "input")

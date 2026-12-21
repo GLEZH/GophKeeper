@@ -18,9 +18,7 @@ func NewService(store store) *Service {
 	return &Service{store: store}
 }
 
-// Save creates a record when version is zero or replaces the payload of the given version
-//
-// A version that differs from the stored one is rejected with record.ErrVersionConflict
+// Save creates a record at version zero or replaces the payload of the given version
 func (s *Service) Save(ctx context.Context, userID user.ID, id string, payload []byte, version int64) (record.Record, error) {
 	recordID, err := record.ParseID(id)
 	if err != nil {

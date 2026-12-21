@@ -21,10 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ErrorReason is the machine-readable cause of a rejected request
-//
-// The server sends its name in google.rpc.ErrorInfo.reason of the status details
-// with the domain "gophkeeper", the status message is meant only for people
+// ErrorReason is sent as google.rpc.ErrorInfo.reason with the domain "gophkeeper"
 type ErrorReason int32
 
 const (
