@@ -28,19 +28,28 @@ func TestNewServer(t *testing.T) {
 		}
 	})
 
-	t.Run("flags and env", func(t *testing.T) {
-		clearEnv(t)
-		t.Setenv("RUN_ADDRESS", "env:3201")
-		t.Setenv("DATABASE_URI", "env-db")
-		t.Setenv("AUTH_SECRET", "env-secret")
-		t.Setenv("TLS_CERT_FILE", "env-cert")
-		t.Setenv("TLS_KEY_FILE", "env-key")
-		cfg, err := NewServer([]string{"-a", "flag:3200", "-d", "flag-db", "-s", "flag-secret", "-cert", "flag-cert", "-key", "flag-key"})
+	t.Run("env", func(t *testing.T) {
+		setServerEnv(t)
+		cfg, err := NewServer(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if cfg.RunAddress != "env:3201" || cfg.DatabaseURI != "env-db" || cfg.AuthSecret != "env-secret" || cfg.CertFile != "env-cert" || cfg.KeyFile != "env-key" {
 			t.Fatalf("unexpected config: %+v", cfg)
+		}
+	})
+
+	t.Run("flags win over env", func(t *testing.T) {
+		setServerEnv(t)
+		cfg, err := NewServer([]string{"-a", "flag:3200", "-d", "flag-db", "-s", "flag-secret", "-cert", "flag-cert", "-key", "flag-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.RunAddress != "flag:3200" || cfg.DatabaseURI != "flag-db" || cfg.AuthSecret != "flag-secret" || cfg.CertFile != "flag-cert" || cfg.KeyFile != "flag-key" {
+			t.Fatalf("unexpected config: %+v", cfg)
+		}
+		if cfg, err = NewServer([]string{"-a", "flag:3200"}); err != nil || cfg.RunAddress != "flag:3200" || cfg.AuthSecret != "env-secret" {
+			t.Fatalf("one flag with env = %+v, %v", cfg, err)
 		}
 	})
 
@@ -99,12 +108,22 @@ func TestNewServer(t *testing.T) {
 	})
 }
 
+func setServerEnv(t *testing.T) {
+	t.Helper()
+	clearEnv(t)
+	t.Setenv("RUN_ADDRESS", "env:3201")
+	t.Setenv("DATABASE_URI", "env-db")
+	t.Setenv("AUTH_SECRET", "env-secret")
+	t.Setenv("TLS_CERT_FILE", "env-cert")
+	t.Setenv("TLS_KEY_FILE", "env-key")
+}
+
 func clearEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
 		"RUN_ADDRESS", "DATABASE_URI", "AUTH_SECRET", "TLS_CERT_FILE", "TLS_KEY_FILE",
 		"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_TABLE_NAME", "DB_SSLMODE",
-		"GOPHKEEPER_ADDRESS", "GOPHKEEPER_DATA_DIR", "GOPHKEEPER_CA_FILE", "GOPHKEEPER_INSECURE", "GOPHKEEPER_PASSWORD",
+		"GOPHKEEPER_ADDRESS", "GOPHKEEPER_DATA_DIR", "GOPHKEEPER_CA_FILE", "GOPHKEEPER_PASSWORD",
 	}
 	for _, key := range keys {
 		value, ok := os.LookupEnv(key)

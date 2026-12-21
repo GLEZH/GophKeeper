@@ -83,3 +83,25 @@ message ListChangesResponse {
   // revision is the current revision of the owner
   int64 revision = 2;
 }
+
+// ErrorReason is the machine-readable cause of a rejected request
+//
+// The server sends its name in google.rpc.ErrorInfo.reason of the status details
+// with the domain "gophkeeper", the status message is meant only for people
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // login or password is empty or the password is too long
+  ERROR_REASON_INVALID_INPUT = 1;
+  ERROR_REASON_LOGIN_TAKEN = 2;
+  ERROR_REASON_INVALID_CREDENTIALS = 3;
+  // the access token is missing, invalid or expired
+  ERROR_REASON_UNAUTHENTICATED = 4;
+  ERROR_REASON_INVALID_RECORD_ID = 5;
+  ERROR_REASON_INVALID_RECORD_VERSION = 6;
+  ERROR_REASON_INVALID_REVISION = 7;
+  ERROR_REASON_EMPTY_PAYLOAD = 8;
+  ERROR_REASON_PAYLOAD_TOO_LARGE = 9;
+  ERROR_REASON_RECORD_NOT_FOUND = 10;
+  ERROR_REASON_VERSION_CONFLICT = 11;
+  ERROR_REASON_LOGIN_TOO_LONG = 12;
+}

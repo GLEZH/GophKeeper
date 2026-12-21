@@ -1,6 +1,7 @@
 package security
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,30 @@ func TestPasswordHasher(t *testing.T) {
 	}
 }
 
+const (
+	testSecret  = "kq3V9xZp2LmR7tYw4NbC8dFh6JsG1aEu"
+	otherSecret = "Zx8Cv7Bn6Mq5Wl4Ek3Rt2Yu1Io0PaSdF"
+)
+
+func newManager(t *testing.T, secret string) *TokenManager {
+	t.Helper()
+	manager, err := NewTokenManager(secret)
+	if err != nil {
+		t.Fatalf("NewTokenManager() error = %v", err)
+	}
+	return manager
+}
+
+func TestNewTokenManagerRejectsWeakSecrets(t *testing.T) {
+	for _, secret := range []string{"", "secret", testSecret[:MinSecretLength-1], strings.Repeat("ab", MinSecretLength)} {
+		if _, err := NewTokenManager(secret); !errors.Is(err, ErrWeakSecret) {
+			t.Fatalf("NewTokenManager(%q) error = %v, want %v", secret, err, ErrWeakSecret)
+		}
+	}
+}
+
 func TestTokenManager(t *testing.T) {
-	manager := NewTokenManager("secret")
+	manager := newManager(t, testSecret)
 	token, err := manager.Issue(42)
 	if err != nil || token == "" {
 		t.Fatalf("Issue() = %q, %v", token, err)
@@ -43,11 +66,11 @@ func TestTokenManager(t *testing.T) {
 	if _, err = manager.Verify("invalid"); err == nil {
 		t.Fatal("Verify() of an invalid token error = nil")
 	}
-	if _, err = NewTokenManager("other").Verify(token); err == nil {
+	if _, err = newManager(t, otherSecret).Verify(token); err == nil {
 		t.Fatal("Verify() with another secret error = nil")
 	}
 
-	expired := NewTokenManager("secret")
+	expired := newManager(t, testSecret)
 	expired.now = func() time.Time { return time.Now().Add(-2 * tokenTTL) }
 	token, err = expired.Issue(42)
 	if err != nil {
@@ -59,7 +82,7 @@ func TestTokenManager(t *testing.T) {
 }
 
 func TestTokenManagerRejectsForeignTokens(t *testing.T) {
-	manager := NewTokenManager("secret")
+	manager := newManager(t, testSecret)
 	tests := []struct {
 		name   string
 		method jwt.SigningMethod
@@ -72,7 +95,7 @@ func TestTokenManagerRejectsForeignTokens(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			token, err := jwt.NewWithClaims(test.method, test.claims).SignedString([]byte("secret"))
+			token, err := jwt.NewWithClaims(test.method, test.claims).SignedString([]byte(testSecret))
 			if err != nil {
 				t.Fatal(err)
 			}

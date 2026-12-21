@@ -13,46 +13,56 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
 )
 
-const testSchema = "gophkeeper_test"
+const (
+	testSchema   = "gophkeeper_test"
+	secondSchema = "gophkeeper_test_second"
+)
 
 func testDatabase(t *testing.T) *Database {
+	t.Helper()
+	return schemaDatabase(t, testSchema)
+}
+
+// schemaDatabase connects to an empty schema that is dropped after the test
+func schemaDatabase(t *testing.T, schema string) *Database {
 	t.Helper()
 	uri := os.Getenv("TEST_DATABASE_URI")
 	if uri == "" {
 		t.Skip("TEST_DATABASE_URI is not set")
 	}
-	database, err := NewDatabase(context.Background(), isolatedURI(uri))
+	database, err := NewDatabase(t.Context(), isolatedURI(uri, schema))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = resetSchema(database); err != nil {
+	if err = resetSchema(database, schema); err != nil {
 		database.Close()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = resetSchema(database)
+		_ = resetSchema(database, schema)
 		database.Close()
 	})
 	return database
 }
 
-func isolatedURI(uri string) string {
+func isolatedURI(uri, schema string) string {
 	separator := "?"
 	if strings.Contains(uri, "?") {
 		separator = "&"
 	}
-	return uri + separator + "search_path=" + testSchema
+	return uri + separator + "search_path=" + schema
 }
 
-func resetSchema(database *Database) error {
-	_, err := database.pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+testSchema+` CASCADE; CREATE SCHEMA `+testSchema)
+// resetSchema runs in Cleanup too, when t.Context is already cancelled
+func resetSchema(database *Database, schema string) error {
+	_, err := database.pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE; CREATE SCHEMA `+schema)
 	return err
 }
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	database := testDatabase(t)
-	if err := database.Migrate(); err != nil {
+	if err := database.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return NewStore(database.Pool())
@@ -60,33 +70,60 @@ func testStore(t *testing.T) *Store {
 
 func TestMigrations(t *testing.T) {
 	database := testDatabase(t)
-	if err := database.Migrate(); err != nil {
+	if err := database.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range []string{"users", "records"} {
 		var exists bool
-		if err := database.pool.QueryRow(context.Background(), `SELECT to_regclass($1) IS NOT NULL`, testSchema+"."+table).Scan(&exists); err != nil || !exists {
+		if err := database.pool.QueryRow(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, testSchema+"."+table).Scan(&exists); err != nil || !exists {
 			t.Fatalf("table %s exists=%t error=%v", table, exists, err)
 		}
 	}
-	if err := database.Down(); err != nil {
+	if err := database.Down(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var exists bool
-	if err := database.pool.QueryRow(context.Background(), `SELECT to_regclass($1) IS NOT NULL`, testSchema+".users").Scan(&exists); err != nil || exists {
+	if err := database.pool.QueryRow(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, testSchema+".users").Scan(&exists); err != nil || exists {
 		t.Fatalf("users after down exists=%t error=%v", exists, err)
 	}
-	if err := database.Migrate(); err != nil {
+	if err := database.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if database.Pool() == nil {
 		t.Fatal("Pool() = nil")
 	}
+	if err := database.Pool().Ping(t.Context()); err != nil {
+		t.Fatalf("pool is closed after migrations: %v", err)
+	}
+}
+
+func TestMigrationsConcurrently(t *testing.T) {
+	databases := []*Database{testDatabase(t), schemaDatabase(t, secondSchema)}
+	errs := make([]error, len(databases))
+	var wg sync.WaitGroup
+	for i, database := range databases {
+		wg.Go(func() { errs[i] = database.Migrate(t.Context()) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Migrate() of database %d error = %v", i, err)
+		}
+	}
+}
+
+func TestMigrationsCancelled(t *testing.T) {
+	database := testDatabase(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := database.Migrate(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Migrate() with a cancelled context error = %v", err)
+	}
 }
 
 func TestStoreUsers(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	first, err := store.CreateUser(ctx, "first", "hash")
 	if err != nil || first.ID == 0 || first.CreatedAt.IsZero() {
 		t.Fatalf("CreateUser() = %+v, %v", first, err)
@@ -103,9 +140,24 @@ func TestStoreUsers(t *testing.T) {
 	}
 }
 
+func TestStoreUserLimits(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	hash := strings.Repeat("h", 60)
+	if _, err := store.CreateUser(ctx, strings.Repeat("л", user.MaxLoginLength), hash); err != nil {
+		t.Fatalf("CreateUser() with the longest login error = %v", err)
+	}
+	if _, err := store.CreateUser(ctx, strings.Repeat("l", user.MaxLoginLength+1), hash); err == nil {
+		t.Fatal("CreateUser() with a long login error = nil")
+	}
+	if _, err := store.CreateUser(ctx, "gopher", hash+"h"); err == nil {
+		t.Fatal("CreateUser() with a long hash error = nil")
+	}
+}
+
 func TestStoreRecords(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	owner, err := store.CreateUser(ctx, "owner", "hash")
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +241,7 @@ func TestStoreRecords(t *testing.T) {
 
 func TestStoreUnknownUser(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	id := record.ID("3f2c1d0e-9a4b-4c6d-8e7f-0123456789ab")
 	if _, err := store.Save(ctx, 42, id, []byte("payload"), 0); !errors.Is(err, user.ErrNotFound) {
 		t.Fatalf("Save() error = %v", err)
@@ -204,7 +256,7 @@ func TestStoreUnknownUser(t *testing.T) {
 
 func TestSaveIsSerializedBetweenConcurrentCalls(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	owner, err := store.CreateUser(ctx, "concurrent", "hash")
 	if err != nil {
 		t.Fatal(err)
@@ -255,10 +307,10 @@ func TestSaveIsSerializedBetweenConcurrentCalls(t *testing.T) {
 }
 
 func TestNewDatabaseValidation(t *testing.T) {
-	if _, err := NewDatabase(context.Background(), ""); err == nil {
+	if _, err := NewDatabase(t.Context(), ""); err == nil {
 		t.Fatal("empty URI error = nil")
 	}
-	if _, err := NewDatabase(context.Background(), "invalid"); err == nil {
+	if _, err := NewDatabase(t.Context(), "invalid"); err == nil {
 		t.Fatal("invalid URI error = nil")
 	}
 }

@@ -1,8 +1,8 @@
 package vault
 
 import (
-	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
@@ -25,7 +25,7 @@ func newTestClient(t *testing.T, server *fakeServer) *testClient {
 	t.Helper()
 	client := &testClient{store: &fakeStore{}, keys: &fakeKeys{}, cipher: &fakeCipher{}, codec: &fakeCodec{}}
 	client.service = NewService(server, client.store, client.keys, client.cipher, client.codec)
-	if err := client.service.Login(context.Background(), "gopher", testPassword); err != nil {
+	if err := client.service.Login(t.Context(), "gopher", testPassword); err != nil {
 		t.Fatalf("Login() error = %v", err)
 	}
 	return client
@@ -42,7 +42,7 @@ func (c *testClient) add(t *testing.T, name, text string) record.ID {
 
 func (c *testClient) sync(t *testing.T) SyncResult {
 	t.Helper()
-	result, err := c.service.Sync(context.Background(), testPassword)
+	result, err := c.service.Sync(t.Context(), testPassword)
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -71,19 +71,22 @@ func TestServiceRegister(t *testing.T) {
 	server := newFakeServer()
 	store := &fakeStore{}
 	service := NewService(server, store, &fakeKeys{}, &fakeCipher{}, &fakeCodec{})
-	if err := service.Register(context.Background(), " gopher ", testPassword); err != nil {
+	if err := service.Register(t.Context(), " gopher ", testPassword); err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
 	if store.state.Login != "gopher" || store.state.Token != "token:gopher:auth:master" || len(store.state.KeyCheck) == 0 {
 		t.Fatalf("state = %+v", store.state)
 	}
 	for _, credentials := range [][2]string{{"", testPassword}, {" ", testPassword}, {"gopher", ""}} {
-		if err := service.Register(context.Background(), credentials[0], credentials[1]); !errors.Is(err, user.ErrInvalidInput) {
+		if err := service.Register(t.Context(), credentials[0], credentials[1]); !errors.Is(err, user.ErrInvalidInput) {
 			t.Fatalf("Register() error = %v", err)
 		}
 	}
+	if err := service.Register(t.Context(), strings.Repeat("g", user.MaxLoginLength+1), testPassword); !errors.Is(err, user.ErrLoginTooLong) {
+		t.Fatalf("Register() with a long login error = %v", err)
+	}
 	server.authErr = user.ErrLoginTaken
-	if err := service.Register(context.Background(), "gopher", testPassword); !errors.Is(err, user.ErrLoginTaken) {
+	if err := service.Register(t.Context(), "gopher", testPassword); !errors.Is(err, user.ErrLoginTaken) {
 		t.Fatalf("Register() error = %v", err)
 	}
 }
@@ -93,17 +96,17 @@ func TestServiceLogin(t *testing.T) {
 	client := newTestClient(t, server)
 	client.add(t, "note", "text")
 
-	if err := client.service.Login(context.Background(), "gopher", testPassword); err != nil {
+	if err := client.service.Login(t.Context(), "gopher", testPassword); err != nil {
 		t.Fatalf("repeated Login() error = %v", err)
 	}
 	if len(client.store.state.Entries) != 1 {
 		t.Fatalf("entries after login of the same user = %d, want 1", len(client.store.state.Entries))
 	}
-	if err := client.service.Login(context.Background(), "other", testPassword); !errors.Is(err, secret.ErrUnsyncedChanges) {
+	if err := client.service.Login(t.Context(), "other", testPassword); !errors.Is(err, ErrUnsyncedChanges) {
 		t.Fatalf("Login() of another user error = %v", err)
 	}
 	client.sync(t)
-	if err := client.service.Login(context.Background(), "other", testPassword); err != nil {
+	if err := client.service.Login(t.Context(), "other", testPassword); err != nil {
 		t.Fatalf("Login() of another user error = %v", err)
 	}
 	if client.store.state.Login != "other" || len(client.store.state.Entries) != 0 || client.store.state.Revision != 0 {
@@ -111,7 +114,7 @@ func TestServiceLogin(t *testing.T) {
 	}
 
 	server.authErr = user.ErrInvalidCredentials
-	if err := client.service.Login(context.Background(), "other", "wrong"); !errors.Is(err, user.ErrInvalidCredentials) {
+	if err := client.service.Login(t.Context(), "other", "wrong"); !errors.Is(err, user.ErrInvalidCredentials) {
 		t.Fatalf("Login() error = %v", err)
 	}
 }
@@ -132,7 +135,7 @@ func TestServiceAuthorizeFailures(t *testing.T) {
 			client := &testClient{store: &fakeStore{}, keys: &fakeKeys{}, cipher: &fakeCipher{}, codec: &fakeCodec{}}
 			client.service = NewService(newFakeServer(), client.store, client.keys, client.cipher, client.codec)
 			test.setup(client)
-			if err := client.service.Login(context.Background(), "gopher", testPassword); !errors.Is(err, failure) {
+			if err := client.service.Login(t.Context(), "gopher", testPassword); !errors.Is(err, failure) {
 				t.Fatalf("Login() error = %v", err)
 			}
 		})
@@ -158,10 +161,10 @@ func TestServiceSecrets(t *testing.T) {
 	if item, err = client.service.Get(testPassword, noteID.String()); err != nil || item.Secret.Text != "text" {
 		t.Fatalf("Get() by id = %+v, %v", item, err)
 	}
-	if _, err = client.service.Get(testPassword, "missing"); !errors.Is(err, secret.ErrNotFound) {
+	if _, err = client.service.Get(testPassword, "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if _, err = client.service.Get(testPassword, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, secret.ErrNotFound) {
+	if _, err = client.service.Get(testPassword, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get() by unknown id error = %v", err)
 	}
 
@@ -171,7 +174,7 @@ func TestServiceSecrets(t *testing.T) {
 	if got := client.texts(t)["note"]; got != "updated" {
 		t.Fatalf("text after update = %q", got)
 	}
-	if err = client.service.Update(testPassword, "00000000-0000-4000-8000-000000000000", textSecret("note", "text")); !errors.Is(err, secret.ErrNotFound) {
+	if err = client.service.Update(testPassword, "00000000-0000-4000-8000-000000000000", textSecret("note", "text")); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Update() error = %v", err)
 	}
 	if err = client.service.Update(testPassword, noteID, textSecret("", "text")); !errors.Is(err, secret.ErrInvalidName) {
@@ -179,10 +182,10 @@ func TestServiceSecrets(t *testing.T) {
 	}
 
 	client.add(t, "site", "duplicate name")
-	if _, err = client.service.Get(testPassword, "site"); !errors.Is(err, secret.ErrAmbiguousName) {
+	if _, err = client.service.Get(testPassword, "site"); !errors.Is(err, ErrAmbiguousName) {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if err = client.service.Delete(testPassword, "site"); !errors.Is(err, secret.ErrAmbiguousName) {
+	if err = client.service.Delete(testPassword, "site"); !errors.Is(err, ErrAmbiguousName) {
 		t.Fatalf("Delete() error = %v", err)
 	}
 	if err = client.service.Delete(testPassword, siteID.String()); err != nil {
@@ -222,10 +225,10 @@ func TestServiceUnlock(t *testing.T) {
 	client := newTestClient(t, server)
 	client.add(t, "note", "text")
 
-	if _, err := client.service.List("wrong"); !errors.Is(err, secret.ErrInvalidPassword) {
+	if _, err := client.service.List("wrong"); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("List() error = %v", err)
 	}
-	if _, err := client.service.List(""); !errors.Is(err, secret.ErrInvalidPassword) {
+	if _, err := client.service.List(""); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("List() error = %v", err)
 	}
 	calls := []func(password string) error{
@@ -236,16 +239,16 @@ func TestServiceUnlock(t *testing.T) {
 		func(password string) error { _, err := client.service.Get(password, "note"); return err },
 		func(password string) error { return client.service.Update(password, "id", textSecret("note", "text")) },
 		func(password string) error { return client.service.Delete(password, "note") },
-		func(password string) error { _, err := client.service.Sync(context.Background(), password); return err },
+		func(password string) error { _, err := client.service.Sync(t.Context(), password); return err },
 	}
 	for _, call := range calls {
-		if err := call("wrong"); !errors.Is(err, secret.ErrInvalidPassword) {
-			t.Fatalf("error = %v, want %v", err, secret.ErrInvalidPassword)
+		if err := call("wrong"); !errors.Is(err, ErrInvalidPassword) {
+			t.Fatalf("error = %v, want %v", err, ErrInvalidPassword)
 		}
 	}
 
 	fresh := NewService(server, &fakeStore{}, &fakeKeys{}, &fakeCipher{}, &fakeCodec{})
-	if _, err := fresh.List(testPassword); !errors.Is(err, secret.ErrNotLoggedIn) {
+	if _, err := fresh.List(testPassword); !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("List() error = %v", err)
 	}
 }
@@ -259,7 +262,7 @@ func TestServiceRemembersKeys(t *testing.T) {
 	if client.keys.calls != 1 {
 		t.Fatalf("Derive() calls = %d, want 1", client.keys.calls)
 	}
-	if _, err := client.service.List("wrong"); !errors.Is(err, secret.ErrInvalidPassword) {
+	if _, err := client.service.List("wrong"); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("List() error = %v", err)
 	}
 	if client.keys.calls != 2 {
@@ -324,7 +327,7 @@ func TestServiceRejectsForeignPayload(t *testing.T) {
 func TestServiceLogout(t *testing.T) {
 	client := newTestClient(t, newFakeServer())
 	client.add(t, "note", "text")
-	if err := client.service.Logout(false); !errors.Is(err, secret.ErrUnsyncedChanges) {
+	if err := client.service.Logout(false); !errors.Is(err, ErrUnsyncedChanges) {
 		t.Fatalf("Logout() error = %v", err)
 	}
 	if client.store.state.Login == "" {

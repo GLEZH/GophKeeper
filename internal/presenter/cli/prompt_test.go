@@ -29,7 +29,7 @@ func pipeTerminal(t *testing.T, input string) (*Terminal, *bytes.Buffer) {
 
 func TestTerminal(t *testing.T) {
 	terminal, output := pipeTerminal(t, "gopher\r\nsecret value\nlast")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	line, err := terminal.Line(ctx, "Login: ")
 	if err != nil || line != "gopher" {
@@ -58,13 +58,13 @@ func TestTerminalClosedInput(t *testing.T) {
 	_ = writer.Close()
 	_ = reader.Close()
 	var output bytes.Buffer
-	if _, err = NewTerminal(reader, &output).Line(context.Background(), "Login: "); err == nil {
+	if _, err = NewTerminal(reader, &output).Line(t.Context(), "Login: "); err == nil {
 		t.Fatal("Line() from a closed file error = nil")
 	}
 }
 
 func TestTerminalCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	terminal, _ := pipeTerminal(t, "gopher\n")
 	if _, err := terminal.Line(ctx, "Login: "); !errors.Is(err, context.Canceled) {
@@ -74,7 +74,7 @@ func TestTerminalCancel(t *testing.T) {
 	if _, err := terminal.Secret(ctx, "Password: "); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Secret() error = %v", err)
 	}
-	if _, err := terminal.Line(context.Background(), "Login: "); err == nil || errors.Is(err, context.Canceled) {
+	if _, err := terminal.Line(t.Context(), "Login: "); err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("Line() after an interrupted question error = %v", err)
 	}
 }
@@ -92,7 +92,7 @@ func TestTerminalCancelWhileWaiting(t *testing.T) {
 	terminal := NewTerminal(reader, &output)
 
 	// The answer never comes, so the question ends only when the context is cancelled
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
 		_, lineErr := terminal.Line(ctx, "Login: ")
@@ -108,7 +108,7 @@ func TestTerminalCancelWhileWaiting(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Line() ignores the cancelled context")
 	}
-	if _, err = terminal.Line(context.Background(), "Login: "); err == nil || errors.Is(err, context.Canceled) {
+	if _, err = terminal.Line(t.Context(), "Login: "); err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("Line() after an interrupted question error = %v", err)
 	}
 }

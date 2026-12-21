@@ -10,10 +10,37 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
 	usecaseauth "github.com/GLEZH/GophKeeper/internal/usecase/auth"
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// ErrorDomain is the domain of the google.rpc.ErrorInfo details sent with rejected requests
+const ErrorDomain = "gophkeeper"
+
+// rejection is a domain error caused by the client with the status that reports it
+type rejection struct {
+	err    error
+	code   codes.Code
+	reason pb.ErrorReason
+}
+
+// rejections lists the domain errors that are answered with a reason instead of an internal error
+var rejections = []rejection{
+	{err: user.ErrInvalidInput, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_INVALID_INPUT},
+	{err: user.ErrLoginTooLong, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_LOGIN_TOO_LONG},
+	{err: user.ErrLoginTaken, code: codes.AlreadyExists, reason: pb.ErrorReason_ERROR_REASON_LOGIN_TAKEN},
+	{err: user.ErrInvalidCredentials, code: codes.Unauthenticated, reason: pb.ErrorReason_ERROR_REASON_INVALID_CREDENTIALS},
+	{err: user.ErrUnauthenticated, code: codes.Unauthenticated, reason: pb.ErrorReason_ERROR_REASON_UNAUTHENTICATED},
+	{err: record.ErrInvalidID, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_INVALID_RECORD_ID},
+	{err: record.ErrInvalidVersion, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_INVALID_RECORD_VERSION},
+	{err: record.ErrInvalidRevision, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_INVALID_REVISION},
+	{err: record.ErrEmptyPayload, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_EMPTY_PAYLOAD},
+	{err: record.ErrPayloadTooLarge, code: codes.InvalidArgument, reason: pb.ErrorReason_ERROR_REASON_PAYLOAD_TOO_LARGE},
+	{err: record.ErrNotFound, code: codes.NotFound, reason: pb.ErrorReason_ERROR_REASON_RECORD_NOT_FOUND},
+	{err: record.ErrVersionConflict, code: codes.Aborted, reason: pb.ErrorReason_ERROR_REASON_VERSION_CONFLICT},
+}
 
 type authService interface {
 	Register(ctx context.Context, credentials usecaseauth.Credentials) (string, error)
@@ -55,39 +82,34 @@ func (s *Server) GRPC(options ...grpc.ServerOption) *grpc.Server {
 	return server
 }
 
-// statusError maps domain errors to gRPC codes and hides the details of internal errors
+// statusError maps domain errors to gRPC codes
+//
+// Any other error is a server failure: the client gets a generic message and
+// the logging interceptor writes the cause
 func (s *Server) statusError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "request canceled")
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "request deadline exceeded")
-	case errors.Is(err, user.ErrInvalidInput):
-		return status.Error(codes.InvalidArgument, user.ErrInvalidInput.Error())
-	case errors.Is(err, user.ErrLoginTaken):
-		return status.Error(codes.AlreadyExists, user.ErrLoginTaken.Error())
-	case errors.Is(err, user.ErrInvalidCredentials):
-		return status.Error(codes.Unauthenticated, user.ErrInvalidCredentials.Error())
-	case errors.Is(err, user.ErrNotFound), errors.Is(err, user.ErrUnauthenticated):
-		return status.Error(codes.Unauthenticated, user.ErrUnauthenticated.Error())
-	case errors.Is(err, record.ErrInvalidID):
-		return status.Error(codes.InvalidArgument, record.ErrInvalidID.Error())
-	case errors.Is(err, record.ErrInvalidVersion):
-		return status.Error(codes.InvalidArgument, record.ErrInvalidVersion.Error())
-	case errors.Is(err, record.ErrInvalidRevision):
-		return status.Error(codes.InvalidArgument, record.ErrInvalidRevision.Error())
-	case errors.Is(err, record.ErrEmptyPayload):
-		return status.Error(codes.InvalidArgument, record.ErrEmptyPayload.Error())
-	case errors.Is(err, record.ErrPayloadTooLarge):
-		return status.Error(codes.InvalidArgument, record.ErrPayloadTooLarge.Error())
-	case errors.Is(err, record.ErrNotFound):
-		return status.Error(codes.NotFound, record.ErrNotFound.Error())
-	case errors.Is(err, record.ErrVersionConflict):
-		return status.Error(codes.Aborted, record.ErrVersionConflict.Error())
-	default:
-		if s.log != nil {
-			s.log.Errorw("request failed", "error", err)
-		}
-		return status.Error(codes.Internal, "internal server error")
+	case errors.Is(err, user.ErrNotFound):
+		// A token of a removed user is no longer valid
+		err = user.ErrUnauthenticated
 	}
+	for _, known := range rejections {
+		if errors.Is(err, known.err) {
+			return rejected(known)
+		}
+	}
+	return &internalError{cause: err}
+}
+
+// rejected builds a status with a readable message and the reason in the details
+func rejected(known rejection) error {
+	plain := status.New(known.code, known.err.Error())
+	detailed, err := plain.WithDetails(&errdetails.ErrorInfo{Reason: known.reason.String(), Domain: ErrorDomain})
+	if err != nil {
+		return plain.Err()
+	}
+	return detailed.Err()
 }

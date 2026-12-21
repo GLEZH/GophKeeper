@@ -12,34 +12,41 @@ import (
 	pb "github.com/GLEZH/GophKeeper/api"
 	"github.com/GLEZH/GophKeeper/internal/adapter/postgres"
 	"github.com/GLEZH/GophKeeper/internal/config"
+	"github.com/GLEZH/GophKeeper/internal/tlstest"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-const testSchema = "gophkeeper_app_test"
+const (
+	testSchema = "gophkeeper_app_test"
+	testSecret = "kq3V9xZp2LmR7tYw4NbC8dFh6JsG1aEu"
+)
 
 func TestNewValidation(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.pem")
+	certFile, keyFile := tlstest.Files(t)
 	tests := []struct {
 		name string
 		cfg  *config.Server
 	}{
 		{name: "nil config"},
-		{name: "empty address", cfg: &config.Server{AuthSecret: "secret"}},
-		{name: "empty secret", cfg: &config.Server{RunAddress: "127.0.0.1:0"}},
-		{name: "certificate without key", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: "secret", CertFile: missing}},
-		{name: "key without certificate", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: "secret", KeyFile: missing}},
-		{name: "missing certificate", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: "secret", CertFile: missing, KeyFile: missing}},
-		{name: "empty database URI", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: "secret"}},
+		{name: "empty address", cfg: &config.Server{AuthSecret: testSecret, CertFile: certFile, KeyFile: keyFile}},
+		{name: "empty secret", cfg: &config.Server{RunAddress: "127.0.0.1:0", CertFile: certFile, KeyFile: keyFile}},
+		{name: "weak secret", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: "secret", CertFile: certFile, KeyFile: keyFile}},
+		{name: "no TLS", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: testSecret}},
+		{name: "certificate without key", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: testSecret, CertFile: certFile}},
+		{name: "key without certificate", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: testSecret, KeyFile: keyFile}},
+		{name: "missing certificate", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: testSecret, CertFile: missing, KeyFile: missing}},
+		{name: "empty database URI", cfg: &config.Server{RunAddress: "127.0.0.1:0", AuthSecret: testSecret, CertFile: certFile, KeyFile: keyFile}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if server, err := New(context.Background(), test.cfg); err == nil {
-				_ = server.Close()
+			if server, err := New(t.Context(), test.cfg, zap.NewNop()); err == nil {
+				server.Close()
 				t.Fatal("New() error = nil")
 			}
 		})
@@ -52,7 +59,7 @@ func TestAppServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- server.serve(ctx, listener) }()
 	cancel()
@@ -64,14 +71,12 @@ func TestAppServe(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("server shutdown timed out")
 	}
-	if err = server.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
+	server.Close()
 }
 
 func TestAppRunListenError(t *testing.T) {
 	server := &App{grpc: grpc.NewServer(), address: "invalid address", log: zap.NewNop()}
-	if err := server.Run(context.Background()); err == nil {
+	if err := server.Run(t.Context()); err == nil {
 		t.Fatal("Run() error = nil")
 	}
 }
@@ -86,22 +91,27 @@ func TestApp(t *testing.T) {
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	server, err := New(context.Background(), &config.Server{RunAddress: address, DatabaseURI: uri, AuthSecret: "secret"})
+	certFile, keyFile := tlstest.Files(t)
+	server, err := New(t.Context(), &config.Server{RunAddress: address, DatabaseURI: uri, AuthSecret: testSecret, CertFile: certFile, KeyFile: keyFile}, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	t.Cleanup(func() { _ = server.Close() })
-	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx) }()
 
-	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	transport, err := credentials.NewClientTLSFromFile(certFile, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(transport))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	client := pb.NewKeeperServiceClient(connection)
-	callCtx, callCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	callCtx, callCancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer callCancel()
 
 	registered, err := client.Register(callCtx, pb.RegisterRequest_builder{Login: "gopher", Password: "auth-key"}.Build(), grpc.WaitForReady(true))
@@ -166,10 +176,11 @@ func testDatabaseURI(t *testing.T) string {
 		separator = "&"
 	}
 	uri += separator + "search_path=" + testSchema
-	database, err := postgres.NewDatabase(context.Background(), uri)
+	database, err := postgres.NewDatabase(t.Context(), uri)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// reset also runs in Cleanup, when t.Context is already cancelled
 	reset := func() error {
 		_, resetErr := database.Pool().Exec(context.Background(), `DROP SCHEMA IF EXISTS `+testSchema+` CASCADE; CREATE SCHEMA `+testSchema)
 		return resetErr

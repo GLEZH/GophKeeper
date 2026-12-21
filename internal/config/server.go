@@ -17,7 +17,7 @@ const (
 
 // Server contains the server settings
 //
-// TLS is enabled when both CertFile and KeyFile are set
+// CertFile and KeyFile are required: the server accepts only TLS connections
 type Server struct {
 	RunAddress  string
 	DatabaseURI string
@@ -26,24 +26,20 @@ type Server struct {
 	KeyFile     string
 }
 
-// NewServer parses the server settings, environment variables override flags
+// NewServer parses the server settings
+//
+// A flag wins over the environment variable, which wins over the default value
 func NewServer(args []string) (*Server, error) {
 	cfg := &Server{}
 	flags := flag.NewFlagSet("gophkeeper-server", flag.ContinueOnError)
-	flags.StringVar(&cfg.RunAddress, "a", defaultAddress, "gRPC server address")
-	flags.StringVar(&cfg.DatabaseURI, "d", "", "database connection string")
-	flags.StringVar(&cfg.AuthSecret, "s", "", "authentication secret")
-	flags.StringVar(&cfg.CertFile, "cert", "", "path to TLS certificate file")
-	flags.StringVar(&cfg.KeyFile, "key", "", "path to TLS private key file")
+	flags.StringVar(&cfg.RunAddress, "a", fromEnv("RUN_ADDRESS", defaultAddress), "gRPC server address (RUN_ADDRESS)")
+	flags.StringVar(&cfg.DatabaseURI, "d", fromEnv("DATABASE_URI", ""), "database connection string (DATABASE_URI)")
+	flags.StringVar(&cfg.AuthSecret, "s", fromEnv("AUTH_SECRET", ""), "authentication secret (AUTH_SECRET)")
+	flags.StringVar(&cfg.CertFile, "cert", fromEnv("TLS_CERT_FILE", ""), "path to TLS certificate file (TLS_CERT_FILE)")
+	flags.StringVar(&cfg.KeyFile, "key", fromEnv("TLS_KEY_FILE", ""), "path to TLS private key file (TLS_KEY_FILE)")
 	if err := flags.Parse(args); err != nil {
 		return nil, err
 	}
-
-	override(&cfg.RunAddress, "RUN_ADDRESS")
-	override(&cfg.DatabaseURI, "DATABASE_URI")
-	override(&cfg.AuthSecret, "AUTH_SECRET")
-	override(&cfg.CertFile, "TLS_CERT_FILE")
-	override(&cfg.KeyFile, "TLS_KEY_FILE")
 	if strings.TrimSpace(cfg.DatabaseURI) == "" {
 		cfg.DatabaseURI = DatabaseURIFromEnv()
 	}
@@ -80,8 +76,13 @@ func DatabaseURIFromEnv() string {
 	return uri.String()
 }
 
-func override(target *string, key string) {
+// fromEnv returns the value of an environment variable or the fallback when it is not set
+//
+// The result is used as the default value of a flag, so a flag given on the
+// command line still wins over the environment
+func fromEnv(key, fallback string) string {
 	if value, ok := os.LookupEnv(key); ok {
-		*target = value
+		return value
 	}
+	return fallback
 }

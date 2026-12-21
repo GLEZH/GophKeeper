@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
 )
@@ -31,9 +32,9 @@ func NewService(users userStore, hasher passwordHasher, tokens tokenIssuer) *Ser
 
 // Register creates a user and returns an access token
 func (s *Service) Register(ctx context.Context, credentials Credentials) (string, error) {
-	credentials.Login = strings.TrimSpace(credentials.Login)
-	if credentials.Login == "" || credentials.Password == "" {
-		return "", user.ErrInvalidInput
+	credentials, err := normalize(credentials)
+	if err != nil {
+		return "", err
 	}
 
 	hash, err := s.hasher.Hash(credentials.Password)
@@ -49,9 +50,9 @@ func (s *Service) Register(ctx context.Context, credentials Credentials) (string
 
 // Login checks credentials and returns an access token
 func (s *Service) Login(ctx context.Context, credentials Credentials) (string, error) {
-	credentials.Login = strings.TrimSpace(credentials.Login)
-	if credentials.Login == "" || credentials.Password == "" {
-		return "", user.ErrInvalidInput
+	credentials, err := normalize(credentials)
+	if err != nil {
+		return "", err
 	}
 
 	registered, err := s.users.FindByLogin(ctx, credentials.Login)
@@ -65,4 +66,18 @@ func (s *Service) Login(ctx context.Context, credentials Credentials) (string, e
 		return "", user.ErrInvalidCredentials
 	}
 	return s.tokens.Issue(registered.ID)
+}
+
+// normalize trims the login and checks the limits of the stored values
+func normalize(credentials Credentials) (Credentials, error) {
+	credentials.Login = strings.TrimSpace(credentials.Login)
+	switch {
+	case credentials.Login == "" || credentials.Password == "":
+		return Credentials{}, user.ErrInvalidInput
+	case utf8.RuneCountInString(credentials.Login) > user.MaxLoginLength:
+		return Credentials{}, user.ErrLoginTooLong
+	case len(credentials.Password) > user.MaxPasswordLength:
+		return Credentials{}, user.ErrInvalidInput
+	}
+	return credentials, nil
 }

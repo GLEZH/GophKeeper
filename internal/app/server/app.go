@@ -32,51 +32,43 @@ type App struct {
 }
 
 // New connects to the database, applies migrations and builds the gRPC server
-func New(ctx context.Context, cfg *config.Server) (*App, error) {
+//
+// The logger belongs to the caller, which flushes it, a nil logger discards the messages
+func New(ctx context.Context, cfg *config.Server, logger *zap.Logger) (*App, error) {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
 	if cfg == nil || strings.TrimSpace(cfg.RunAddress) == "" {
 		return nil, errors.New("run address is empty")
 	}
-	if strings.TrimSpace(cfg.AuthSecret) == "" {
-		return nil, errors.New("authentication secret is empty")
+	tokens, err := security.NewTokenManager(cfg.AuthSecret)
+	if err != nil {
+		return nil, err
 	}
-	if (cfg.CertFile == "") != (cfg.KeyFile == "") {
-		return nil, errors.New("TLS needs both the certificate and the key file")
+	if strings.TrimSpace(cfg.CertFile) == "" || strings.TrimSpace(cfg.KeyFile) == "" {
+		return nil, errors.New("TLS certificate and key files are required")
 	}
-	var options []grpc.ServerOption
-	if cfg.CertFile != "" {
-		transport, err := grpcapi.TransportCredentials(cfg.CertFile, cfg.KeyFile)
-		if err != nil {
-			return nil, err
-		}
-		options = append(options, grpc.Creds(transport))
-	}
-	logger, err := zap.NewProduction()
+	transport, err := grpcapi.TransportCredentials(cfg.CertFile, cfg.KeyFile)
 	if err != nil {
 		return nil, err
 	}
 	database, err := postgres.NewDatabase(ctx, cfg.DatabaseURI)
 	if err != nil {
-		_ = logger.Sync()
 		return nil, err
 	}
-	if err = database.Migrate(); err != nil {
+	if err = database.Migrate(ctx); err != nil {
 		database.Close()
-		_ = logger.Sync()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 
 	sugar := logger.Sugar()
-	if cfg.CertFile == "" {
-		sugar.Warnw("TLS is disabled, connections are not encrypted")
-	}
 	store := postgres.NewStore(database.Pool())
-	tokens := security.NewTokenManager(cfg.AuthSecret)
 	authService := usecaseauth.NewService(store, security.NewPasswordHasher(0), tokens)
 	recordService := records.NewService(store)
 	api := grpcapi.NewServer(authService, recordService, tokens, sugar)
 
 	return &App{
-		grpc:    api.GRPC(options...),
+		grpc:    api.GRPC(grpc.Creds(transport)),
 		address: cfg.RunAddress,
 		db:      database,
 		log:     logger,
@@ -121,10 +113,9 @@ func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	return group.Wait()
 }
 
-// Close releases the database connections and flushes the log
-func (a *App) Close() error {
+// Close releases the database connections
+func (a *App) Close() {
 	if a.db != nil {
 		a.db.Close()
 	}
-	return a.log.Sync()
 }

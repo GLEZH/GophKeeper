@@ -21,6 +21,10 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-gophkeeper}
       DB_TABLE_NAME: ${DB_TABLE_NAME:-gophkeeper}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
+      TLS_CERT_FILE: /certs/cert.pem
+      TLS_KEY_FILE: /certs/key.pem
+    volumes:
+      - ${CERTS_DIR:-./certs}:/certs:ro
     ports:
       - "${RUN_PORT:-3200}:3200"
     depends_on:

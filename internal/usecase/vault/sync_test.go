@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -156,7 +155,7 @@ func TestSyncAfterLostConfirmation(t *testing.T) {
 	client := newTestClient(t, server)
 	client.add(t, "note", "text")
 	server.loseSave = true
-	if _, err := client.service.Sync(context.Background(), testPassword); err == nil {
+	if _, err := client.service.Sync(t.Context(), testPassword); err == nil {
 		t.Fatal("Sync() error = nil")
 	}
 	if !client.store.state.Entries[0].Dirty {
@@ -268,7 +267,7 @@ func TestSyncFailures(t *testing.T) {
 			saves := client.store.saves
 
 			test.setup(server, client)
-			if _, err := client.service.Sync(context.Background(), testPassword); !errors.Is(err, test.wantErr) {
+			if _, err := client.service.Sync(t.Context(), testPassword); !errors.Is(err, test.wantErr) {
 				t.Fatalf("Sync() error = %v, want %v", err, test.wantErr)
 			}
 			if test.name != "store" && client.store.saves != saves+1 {

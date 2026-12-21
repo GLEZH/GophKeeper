@@ -10,10 +10,12 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -124,8 +127,8 @@ func startServer(t *testing.T, server *grpc.Server, transport credentials.Transp
 	return pb.NewKeeperServiceClient(connection)
 }
 
-func authorized() context.Context {
-	return metadata.AppendToOutgoingContext(context.Background(), MetadataKey, "Bearer ok")
+func authorized(t *testing.T) context.Context {
+	return metadata.AppendToOutgoingContext(t.Context(), MetadataKey, "Bearer ok")
 }
 
 func TestAuthHandlers(t *testing.T) {
@@ -152,9 +155,9 @@ func TestAuthHandlers(t *testing.T) {
 			var response *pb.AuthResponse
 			var err error
 			if test.login {
-				response, err = server.client.Login(context.Background(), pb.LoginRequest_builder{Login: "user", Password: "pass"}.Build())
+				response, err = server.client.Login(t.Context(), pb.LoginRequest_builder{Login: "user", Password: "pass"}.Build())
 			} else {
-				response, err = server.client.Register(context.Background(), pb.RegisterRequest_builder{Login: "user", Password: "pass"}.Build())
+				response, err = server.client.Register(t.Context(), pb.RegisterRequest_builder{Login: "user", Password: "pass"}.Build())
 			}
 			if status.Code(err) != test.wantCode {
 				t.Fatalf("code = %s, want %s", status.Code(err), test.wantCode)
@@ -186,7 +189,7 @@ func TestAuthenticate(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			for _, value := range test.values {
 				ctx = metadata.AppendToOutgoingContext(ctx, MetadataKey, value)
 			}
@@ -211,7 +214,7 @@ func TestRecordHandlers(t *testing.T) {
 	server.records.result = record.Record{ID: testID, Payload: []byte("payload"), Version: 2, Revision: 5, UpdatedAt: updatedAt}
 	server.records.items = []record.Record{{ID: testID, Version: 2, Revision: 5}, {ID: "7b1e4c2a-5d3f-4a6b-9c8d-ba9876543210", Version: 3, Revision: 6, Deleted: true}}
 
-	saved, err := server.client.SaveRecord(authorized(), pb.SaveRecordRequest_builder{Id: testID, Payload: []byte("data"), Version: 1}.Build())
+	saved, err := server.client.SaveRecord(authorized(t), pb.SaveRecordRequest_builder{Id: testID, Payload: []byte("data"), Version: 1}.Build())
 	if err != nil || saved.GetId() != testID || saved.GetVersion() != 2 || saved.GetRevision() != 5 || !saved.GetUpdatedAt().AsTime().Equal(updatedAt) {
 		t.Fatalf("SaveRecord() = %v, %v", saved, err)
 	}
@@ -219,17 +222,17 @@ func TestRecordHandlers(t *testing.T) {
 		t.Fatalf("Save() arguments = %+v", server.records)
 	}
 
-	deleted, err := server.client.DeleteRecord(authorized(), pb.DeleteRecordRequest_builder{Id: testID, Version: 4}.Build())
+	deleted, err := server.client.DeleteRecord(authorized(t), pb.DeleteRecordRequest_builder{Id: testID, Version: 4}.Build())
 	if err != nil || deleted.GetVersion() != 2 || server.records.version != 4 {
 		t.Fatalf("DeleteRecord() = %v, %v", deleted, err)
 	}
 
-	found, err := server.client.GetRecord(authorized(), pb.GetRecordRequest_builder{Id: testID}.Build())
+	found, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build())
 	if err != nil || string(found.GetPayload()) != "payload" || found.GetInfo().GetVersion() != 2 {
 		t.Fatalf("GetRecord() = %v, %v", found, err)
 	}
 
-	changes, err := server.client.ListChanges(authorized(), pb.ListChangesRequest_builder{Since: 3}.Build())
+	changes, err := server.client.ListChanges(authorized(t), pb.ListChangesRequest_builder{Since: 3}.Build())
 	if err != nil || len(changes.GetRecords()) != 2 || changes.GetRevision() != 9 || !changes.GetRecords()[1].GetDeleted() || server.records.version != 3 {
 		t.Fatalf("ListChanges() = %v, %v", changes, err)
 	}
@@ -259,19 +262,19 @@ func TestRecordHandlerErrors(t *testing.T) {
 			server.records.err = test.err
 			calls := map[string]func() error{
 				"SaveRecord": func() error {
-					_, err := server.client.SaveRecord(authorized(), pb.SaveRecordRequest_builder{Id: testID}.Build())
+					_, err := server.client.SaveRecord(authorized(t), pb.SaveRecordRequest_builder{Id: testID}.Build())
 					return err
 				},
 				"DeleteRecord": func() error {
-					_, err := server.client.DeleteRecord(authorized(), pb.DeleteRecordRequest_builder{Id: testID}.Build())
+					_, err := server.client.DeleteRecord(authorized(t), pb.DeleteRecordRequest_builder{Id: testID}.Build())
 					return err
 				},
 				"GetRecord": func() error {
-					_, err := server.client.GetRecord(authorized(), pb.GetRecordRequest_builder{Id: testID}.Build())
+					_, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build())
 					return err
 				},
 				"ListChanges": func() error {
-					_, err := server.client.ListChanges(authorized(), &pb.ListChangesRequest{})
+					_, err := server.client.ListChanges(authorized(t), &pb.ListChangesRequest{})
 					return err
 				},
 			}
@@ -287,37 +290,74 @@ func TestRecordHandlerErrors(t *testing.T) {
 func TestInternalErrorsAreHiddenAndLogged(t *testing.T) {
 	server := newTestServer(t)
 	server.records.err = errors.New("connection refused")
-	_, err := server.client.GetRecord(authorized(), pb.GetRecordRequest_builder{Id: testID}.Build())
+	_, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build())
 	if status.Code(err) != codes.Internal || status.Convert(err).Message() != "internal server error" {
 		t.Fatalf("GetRecord() error = %v", err)
 	}
-	if server.logs.FilterMessage("request failed").Len() != 1 {
-		t.Fatalf("logs = %+v", server.logs.All())
+	failed := server.logs.FilterMessage("request failed").FilterField(zap.Any("error", server.records.err))
+	if failed.Len() != 1 || server.logs.Len() != 1 || failed.All()[0].Level != zapcore.ErrorLevel {
+		t.Fatalf("internal error must be logged once with its cause: %+v", server.logs.All())
 	}
-	if server.logs.FilterMessage("request").Len() != 1 {
-		t.Fatalf("request is not logged: %+v", server.logs.All())
+}
+
+func TestRequestLogLevels(t *testing.T) {
+	server := newTestServer(t)
+	if _, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.client.GetRecord(t.Context(), pb.GetRecordRequest_builder{Id: testID}.Build()); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("GetRecord() without a token code = %s", status.Code(err))
+	}
+	server.records.err = record.ErrInvalidID
+	if _, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build()); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("GetRecord() with an invalid id code = %s", status.Code(err))
+	}
+	entries := server.logs.All()
+	want := []zapcore.Level{zapcore.InfoLevel, zapcore.DebugLevel, zapcore.DebugLevel}
+	if len(entries) != len(want) {
+		t.Fatalf("logs = %+v", entries)
+	}
+	for i, entry := range entries {
+		if entry.Level != want[i] {
+			t.Fatalf("entry %d level = %s, want %s: %+v", i, entry.Level, want[i], entry)
+		}
+	}
+}
+
+func TestUnknownErrorsAreLogged(t *testing.T) {
+	core, logs := observer.New(zapcore.DebugLevel)
+	server := NewServer(&fakeAuth{}, &fakeRecords{}, fakeTokens{}, zap.New(core).Sugar())
+	handler := func(context.Context, any) (any, error) { return nil, errors.New("plain error") }
+	_, err := server.logging(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/test"}, handler)
+	if err == nil || logs.FilterMessage("request failed").Len() != 1 {
+		t.Fatalf("logging() = %v, logs %+v", err, logs.All())
 	}
 }
 
 func TestRecoverer(t *testing.T) {
 	server := newTestServer(t)
 	server.records.panic = true
-	_, err := server.client.GetRecord(authorized(), pb.GetRecordRequest_builder{Id: testID}.Build())
+	_, err := server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build())
 	if status.Code(err) != codes.Internal {
 		t.Fatalf("code = %s, want %s", status.Code(err), codes.Internal)
 	}
-	if server.logs.FilterMessage("panic").Len() != 1 {
-		t.Fatalf("logs = %+v", server.logs.All())
+	failed := server.logs.FilterMessage("request failed").All()
+	if len(failed) != 1 || server.logs.Len() != 1 {
+		t.Fatalf("panic must be logged once: %+v", server.logs.All())
+	}
+	fields := failed[0].ContextMap()
+	if stack, _ := fields["stack"].(string); stack == "" || !strings.Contains(fmt.Sprint(fields["error"]), "test panic") {
+		t.Fatalf("panic entry = %+v", fields)
 	}
 	server.records.panic = false
-	if _, err = server.client.GetRecord(authorized(), pb.GetRecordRequest_builder{Id: testID}.Build()); err != nil {
+	if _, err = server.client.GetRecord(authorized(t), pb.GetRecordRequest_builder{Id: testID}.Build()); err != nil {
 		t.Fatalf("GetRecord() after panic error = %v", err)
 	}
 }
 
 func TestHandlersWithoutUser(t *testing.T) {
 	server := NewServer(&fakeAuth{}, &fakeRecords{}, fakeTokens{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	calls := []func() error{
 		func() error { _, err := server.SaveRecord(ctx, &pb.SaveRecordRequest{}); return err },
 		func() error { _, err := server.DeleteRecord(ctx, &pb.DeleteRecordRequest{}); return err },
@@ -351,7 +391,7 @@ func TestTransportCredentials(t *testing.T) {
 		t.Fatal("certificate is not added to the pool")
 	}
 	client := startServer(t, server.GRPC(grpc.Creds(transport)), credentials.NewTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}))
-	response, err := client.Login(context.Background(), pb.LoginRequest_builder{Login: "user", Password: "pass"}.Build())
+	response, err := client.Login(t.Context(), pb.LoginRequest_builder{Login: "user", Password: "pass"}.Build())
 	if err != nil || response.GetToken() != "logged" {
 		t.Fatalf("Login() over TLS = %v, %v", response, err)
 	}
@@ -395,4 +435,36 @@ func writeCertificate(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	return certFile, keyFile
+}
+
+func TestRejectionsCarryReasons(t *testing.T) {
+	server := NewServer(&fakeAuth{}, &fakeRecords{}, fakeTokens{}, nil)
+	for _, known := range rejections {
+		err := server.statusError(fmt.Errorf("wrapped: %w", known.err))
+		if status.Code(err) != known.code || reasonOf(t, err) != known.reason.String() {
+			t.Fatalf("statusError(%v) = %v with reason %q", known.err, err, reasonOf(t, err))
+		}
+		if status.Convert(err).Message() != known.err.Error() {
+			t.Fatalf("statusError(%v) message = %q", known.err, status.Convert(err).Message())
+		}
+	}
+	if err := server.statusError(user.ErrNotFound); reasonOf(t, err) != pb.ErrorReason_ERROR_REASON_UNAUTHENTICATED.String() {
+		t.Fatalf("statusError(user.ErrNotFound) = %v", err)
+	}
+
+	client := newTestServer(t).client
+	_, err := client.GetRecord(t.Context(), pb.GetRecordRequest_builder{Id: testID}.Build())
+	if reasonOf(t, err) != pb.ErrorReason_ERROR_REASON_UNAUTHENTICATED.String() {
+		t.Fatalf("GetRecord() without a token = %v", err)
+	}
+}
+
+func reasonOf(t *testing.T, err error) string {
+	t.Helper()
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == ErrorDomain {
+			return info.GetReason()
+		}
+	}
+	return ""
 }

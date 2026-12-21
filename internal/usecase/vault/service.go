@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
@@ -70,12 +71,15 @@ func (s *Service) authorize(ctx context.Context, login, password string, call fu
 	if login == "" || password == "" {
 		return user.ErrInvalidInput
 	}
+	if utf8.RuneCountInString(login) > user.MaxLoginLength {
+		return user.ErrLoginTooLong
+	}
 	state, err := s.store.Load()
 	if err != nil {
 		return err
 	}
 	if state.Login != "" && state.Login != login && hasUnsynced(state) {
-		return secret.ErrUnsyncedChanges
+		return ErrUnsyncedChanges
 	}
 	keys, err := s.derive(login, password)
 	if err != nil {
@@ -105,7 +109,7 @@ func (s *Service) Logout(force bool) error {
 		return err
 	}
 	if !force && hasUnsynced(state) {
-		return secret.ErrUnsyncedChanges
+		return ErrUnsyncedChanges
 	}
 	s.cache = unlocked{}
 	return s.store.Clear()
@@ -159,7 +163,7 @@ func (s *Service) Update(password string, id record.ID, value secret.Secret) err
 	}
 	index := indexOf(state.Entries, id)
 	if index < 0 || state.Entries[index].Deleted {
-		return secret.ErrNotFound
+		return ErrNotFound
 	}
 	payload, err := s.seal(keys, id, value)
 	if err != nil {
@@ -201,17 +205,17 @@ func (s *Service) unlock(password string) (State, Keys, error) {
 		return State{}, Keys{}, err
 	}
 	if state.Login == "" {
-		return State{}, Keys{}, secret.ErrNotLoggedIn
+		return State{}, Keys{}, ErrNotLoggedIn
 	}
 	if password == "" {
-		return State{}, Keys{}, secret.ErrInvalidPassword
+		return State{}, Keys{}, ErrInvalidPassword
 	}
 	keys, err := s.derive(state.Login, password)
 	if err != nil {
 		return State{}, Keys{}, err
 	}
 	if _, err = s.cipher.Open(keys.Encryption, state.KeyCheck, []byte(keyCheckInfo)); err != nil {
-		return State{}, Keys{}, secret.ErrInvalidPassword
+		return State{}, Keys{}, ErrInvalidPassword
 	}
 	return state, keys, nil
 }
@@ -297,11 +301,11 @@ func find(items []Item, reference string) (Item, error) {
 	}
 	switch len(found) {
 	case 0:
-		return Item{}, secret.ErrNotFound
+		return Item{}, ErrNotFound
 	case 1:
 		return found[0], nil
 	default:
-		return Item{}, secret.ErrAmbiguousName
+		return Item{}, ErrAmbiguousName
 	}
 }
 

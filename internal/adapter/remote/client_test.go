@@ -2,15 +2,8 @@ package remote
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,6 +14,8 @@ import (
 	pb "github.com/GLEZH/GophKeeper/api"
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
+	"github.com/GLEZH/GophKeeper/internal/tlstest"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -90,22 +85,39 @@ func (f *fakeKeeper) ListChanges(ctx context.Context, request *pb.ListChangesReq
 	return pb.ListChangesResponse_builder{Records: []*pb.RecordInfo{f.info()}, Revision: 9}.Build(), f.err
 }
 
-func startKeeper(t *testing.T, keeper *fakeKeeper, options ...grpc.ServerOption) string {
+// startKeeper serves the fake over TLS and returns its address with the trusted certificate file
+// rejected builds a status like the server does: with the reason in the details
+func rejected(t *testing.T, code codes.Code, reason pb.ErrorReason, message string) error {
 	t.Helper()
+	answer, err := status.New(code, message).WithDetails(&errdetails.ErrorInfo{Reason: reason.String(), Domain: errorDomain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer.Err()
+}
+
+func startKeeper(t *testing.T, keeper *fakeKeeper) (string, string) {
+	t.Helper()
+	certFile, keyFile := tlstest.Files(t)
+	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer(options...)
+	transport := credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	server := grpc.NewServer(grpc.Creds(transport))
 	pb.RegisterKeeperServiceServer(server, keeper)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	return listener.Addr().String()
+	return listener.Addr().String(), certFile
 }
 
 func newTestClient(t *testing.T, keeper *fakeKeeper) *Client {
 	t.Helper()
-	client := NewClient(startKeeper(t, keeper), "", true)
+	client := NewClient(startKeeper(t, keeper))
 	t.Cleanup(func() { _ = client.Close() })
 	return client
 }
@@ -113,7 +125,7 @@ func newTestClient(t *testing.T, keeper *fakeKeeper) *Client {
 func TestClientAuth(t *testing.T) {
 	keeper := &fakeKeeper{}
 	client := newTestClient(t, keeper)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	token, err := client.Register(ctx, "gopher", "auth-key")
 	if err != nil || token != "registered" || keeper.login != "gopher" || keeper.password != "auth-key" {
@@ -132,16 +144,60 @@ func TestClientAuth(t *testing.T) {
 	if _, err = client.Login(ctx, "gopher", "wrong"); !errors.Is(err, user.ErrInvalidCredentials) {
 		t.Fatalf("Login() error = %v", err)
 	}
-	keeper.err = status.Error(codes.InvalidArgument, user.ErrInvalidInput.Error())
+	keeper.err = rejected(t, codes.InvalidArgument, pb.ErrorReason_ERROR_REASON_INVALID_INPUT, "login is too long")
 	if _, err = client.Login(ctx, "", ""); !errors.Is(err, user.ErrInvalidInput) {
 		t.Fatalf("Login() error = %v", err)
+	}
+	// The reason wins over the code that the method would expect
+	keeper.err = rejected(t, codes.Unauthenticated, pb.ErrorReason_ERROR_REASON_INVALID_CREDENTIALS, "wrong password")
+	if _, err = client.Register(ctx, "gopher", "auth-key"); !errors.Is(err, user.ErrInvalidCredentials) {
+		t.Fatalf("Register() error = %v", err)
+	}
+}
+
+func TestEveryReasonIsKnown(t *testing.T) {
+	for value, name := range pb.ErrorReason_name {
+		if value == int32(pb.ErrorReason_ERROR_REASON_UNSPECIFIED) {
+			continue
+		}
+		if _, ok := reasons[name]; !ok {
+			t.Errorf("reason %s has no domain error", name)
+		}
+	}
+}
+
+func TestDomainErrorKeepsStatus(t *testing.T) {
+	original := rejected(t, codes.InvalidArgument, pb.ErrorReason_ERROR_REASON_INVALID_RECORD_ID, "id must be a UUID")
+	err := domainError(original, user.ErrUnauthenticated)
+	if !errors.Is(err, record.ErrInvalidID) || err.Error() != record.ErrInvalidID.Error() {
+		t.Fatalf("domainError() = %v", err)
+	}
+	if !errors.Is(err, original) || status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("domainError() lost the original status: %v", err)
+	}
+
+	// Without a reason only the code counts, a matching message is not enough
+	err = domainError(status.Error(codes.InvalidArgument, record.ErrInvalidID.Error()), user.ErrUnauthenticated)
+	if errors.Is(err, record.ErrInvalidID) {
+		t.Fatalf("domainError() without a reason = %v", err)
+	}
+	other := status.New(codes.InvalidArgument, "bad")
+	other, detailsErr := other.WithDetails(&errdetails.ErrorInfo{Reason: pb.ErrorReason_ERROR_REASON_INVALID_RECORD_ID.String(), Domain: "other"})
+	if detailsErr != nil {
+		t.Fatal(detailsErr)
+	}
+	if err = domainError(other.Err(), user.ErrUnauthenticated); errors.Is(err, record.ErrInvalidID) {
+		t.Fatalf("domainError() with a foreign domain = %v", err)
+	}
+	if status.Code(domainError(status.Error(codes.Unavailable, "down"), user.ErrUnauthenticated)) != codes.Unavailable {
+		t.Fatal("status is lost for an unavailable server")
 	}
 }
 
 func TestClientRecords(t *testing.T) {
 	keeper := &fakeKeeper{}
 	client := newTestClient(t, keeper)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	saved, err := client.SaveRecord(ctx, "token", testID, []byte("data"), 1)
 	if err != nil || saved.ID != testID || saved.Version != 2 || saved.Revision != 5 || !saved.UpdatedAt.Equal(testTime) {
@@ -179,13 +235,14 @@ func TestClientRecordErrors(t *testing.T) {
 		{name: "unauthenticated", err: status.Error(codes.Unauthenticated, "authentication required"), wantErr: user.ErrUnauthenticated},
 		{name: "not found", err: status.Error(codes.NotFound, "record not found"), wantErr: record.ErrNotFound},
 		{name: "conflict", err: status.Error(codes.Aborted, "record version conflict"), wantErr: record.ErrVersionConflict},
-		{name: "invalid id", err: status.Error(codes.InvalidArgument, record.ErrInvalidID.Error()), wantErr: record.ErrInvalidID},
-		{name: "large payload", err: status.Error(codes.InvalidArgument, record.ErrPayloadTooLarge.Error()), wantErr: record.ErrPayloadTooLarge},
+		{name: "invalid id", err: rejected(t, codes.InvalidArgument, pb.ErrorReason_ERROR_REASON_INVALID_RECORD_ID, "bad id"), wantErr: record.ErrInvalidID},
+		{name: "large payload", err: rejected(t, codes.InvalidArgument, pb.ErrorReason_ERROR_REASON_PAYLOAD_TOO_LARGE, "too big"), wantErr: record.ErrPayloadTooLarge},
+		{name: "conflict with reason", err: rejected(t, codes.Aborted, pb.ErrorReason_ERROR_REASON_VERSION_CONFLICT, "stale"), wantErr: record.ErrVersionConflict},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			keeper.err = test.err
-			ctx := context.Background()
+			ctx := t.Context()
 			calls := map[string]func() error{
 				"SaveRecord":   func() error { _, err := client.SaveRecord(ctx, "token", testID, []byte("data"), 1); return err },
 				"DeleteRecord": func() error { _, err := client.DeleteRecord(ctx, "token", testID, 1); return err },
@@ -230,35 +287,27 @@ func TestClientUnavailableServer(t *testing.T) {
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	client := NewClient(address, "", true)
+	client := NewClient(address, "")
 	t.Cleanup(func() { _ = client.Close() })
-	if _, err = client.Login(context.Background(), "gopher", "auth-key"); err == nil || !strings.HasPrefix(err.Error(), "server is unavailable") {
+	if _, err = client.Login(t.Context(), "gopher", "auth-key"); err == nil || !strings.HasPrefix(err.Error(), "server is unavailable") {
 		t.Fatalf("Login() error = %v", err)
 	}
 }
 
 func TestClientTLS(t *testing.T) {
-	certFile, transport := serverCertificate(t)
-	keeper := &fakeKeeper{}
-	address := startKeeper(t, keeper, grpc.Creds(transport))
+	address, certFile := startKeeper(t, &fakeKeeper{})
 
-	trusted := NewClient(address, certFile, false)
+	trusted := NewClient(address, certFile)
 	t.Cleanup(func() { _ = trusted.Close() })
-	token, err := trusted.Login(context.Background(), "gopher", "auth-key")
+	token, err := trusted.Login(t.Context(), "gopher", "auth-key")
 	if err != nil || token != "logged" {
 		t.Fatalf("Login() over TLS = %q, %v", token, err)
 	}
 
-	untrusted := NewClient(address, "", false)
+	untrusted := NewClient(address, "")
 	t.Cleanup(func() { _ = untrusted.Close() })
-	if _, err = untrusted.Login(context.Background(), "gopher", "auth-key"); err == nil {
+	if _, err = untrusted.Login(t.Context(), "gopher", "auth-key"); err == nil {
 		t.Fatal("Login() with an unknown certificate error = nil")
-	}
-
-	plaintext := NewClient(address, "", true)
-	t.Cleanup(func() { _ = plaintext.Close() })
-	if _, err = plaintext.Login(context.Background(), "gopher", "auth-key"); err == nil {
-		t.Fatal("plaintext Login() to a TLS server error = nil")
 	}
 }
 
@@ -269,8 +318,8 @@ func TestClientConnectErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, caFile := range []string{filepath.Join(dir, "missing.pem"), empty} {
-		client := NewClient("127.0.0.1:1", caFile, false)
-		ctx := context.Background()
+		client := NewClient("127.0.0.1:1", caFile)
+		ctx := t.Context()
 		calls := []func() error{
 			func() error { _, err := client.Register(ctx, "gopher", "auth-key"); return err },
 			func() error { _, err := client.Login(ctx, "gopher", "auth-key"); return err },
@@ -293,7 +342,7 @@ func TestClientConnectErrors(t *testing.T) {
 func TestClientClose(t *testing.T) {
 	keeper := &fakeKeeper{}
 	client := newTestClient(t, keeper)
-	if _, err := client.Login(context.Background(), "gopher", "auth-key"); err != nil {
+	if _, err := client.Login(t.Context(), "gopher", "auth-key"); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Close(); err != nil {
@@ -302,37 +351,7 @@ func TestClientClose(t *testing.T) {
 	if err := client.Close(); err != nil {
 		t.Fatalf("repeated Close() error = %v", err)
 	}
-	if _, err := client.Login(context.Background(), "gopher", "auth-key"); err != nil {
+	if _, err := client.Login(t.Context(), "gopher", "auth-key"); err != nil {
 		t.Fatalf("Login() after Close() error = %v", err)
 	}
-}
-
-// serverCertificate writes a self-signed certificate and returns its file with the server credentials
-func serverCertificate(t *testing.T) (string, credentials.TransportCredentials) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "localhost"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	certFile := filepath.Join(t.TempDir(), "cert.pem")
-	if err = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	certificate := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
-	return certFile, credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
 }

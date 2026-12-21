@@ -21,6 +21,86 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ErrorReason is the machine-readable cause of a rejected request
+//
+// The server sends its name in google.rpc.ErrorInfo.reason of the status details
+// with the domain "gophkeeper", the status message is meant only for people
+type ErrorReason int32
+
+const (
+	ErrorReason_ERROR_REASON_UNSPECIFIED ErrorReason = 0
+	// login or password is empty or the password is too long
+	ErrorReason_ERROR_REASON_INVALID_INPUT       ErrorReason = 1
+	ErrorReason_ERROR_REASON_LOGIN_TAKEN         ErrorReason = 2
+	ErrorReason_ERROR_REASON_INVALID_CREDENTIALS ErrorReason = 3
+	// the access token is missing, invalid or expired
+	ErrorReason_ERROR_REASON_UNAUTHENTICATED        ErrorReason = 4
+	ErrorReason_ERROR_REASON_INVALID_RECORD_ID      ErrorReason = 5
+	ErrorReason_ERROR_REASON_INVALID_RECORD_VERSION ErrorReason = 6
+	ErrorReason_ERROR_REASON_INVALID_REVISION       ErrorReason = 7
+	ErrorReason_ERROR_REASON_EMPTY_PAYLOAD          ErrorReason = 8
+	ErrorReason_ERROR_REASON_PAYLOAD_TOO_LARGE      ErrorReason = 9
+	ErrorReason_ERROR_REASON_RECORD_NOT_FOUND       ErrorReason = 10
+	ErrorReason_ERROR_REASON_VERSION_CONFLICT       ErrorReason = 11
+	ErrorReason_ERROR_REASON_LOGIN_TOO_LONG         ErrorReason = 12
+)
+
+// Enum value maps for ErrorReason.
+var (
+	ErrorReason_name = map[int32]string{
+		0:  "ERROR_REASON_UNSPECIFIED",
+		1:  "ERROR_REASON_INVALID_INPUT",
+		2:  "ERROR_REASON_LOGIN_TAKEN",
+		3:  "ERROR_REASON_INVALID_CREDENTIALS",
+		4:  "ERROR_REASON_UNAUTHENTICATED",
+		5:  "ERROR_REASON_INVALID_RECORD_ID",
+		6:  "ERROR_REASON_INVALID_RECORD_VERSION",
+		7:  "ERROR_REASON_INVALID_REVISION",
+		8:  "ERROR_REASON_EMPTY_PAYLOAD",
+		9:  "ERROR_REASON_PAYLOAD_TOO_LARGE",
+		10: "ERROR_REASON_RECORD_NOT_FOUND",
+		11: "ERROR_REASON_VERSION_CONFLICT",
+		12: "ERROR_REASON_LOGIN_TOO_LONG",
+	}
+	ErrorReason_value = map[string]int32{
+		"ERROR_REASON_UNSPECIFIED":            0,
+		"ERROR_REASON_INVALID_INPUT":          1,
+		"ERROR_REASON_LOGIN_TAKEN":            2,
+		"ERROR_REASON_INVALID_CREDENTIALS":    3,
+		"ERROR_REASON_UNAUTHENTICATED":        4,
+		"ERROR_REASON_INVALID_RECORD_ID":      5,
+		"ERROR_REASON_INVALID_RECORD_VERSION": 6,
+		"ERROR_REASON_INVALID_REVISION":       7,
+		"ERROR_REASON_EMPTY_PAYLOAD":          8,
+		"ERROR_REASON_PAYLOAD_TOO_LARGE":      9,
+		"ERROR_REASON_RECORD_NOT_FOUND":       10,
+		"ERROR_REASON_VERSION_CONFLICT":       11,
+		"ERROR_REASON_LOGIN_TOO_LONG":         12,
+	}
+)
+
+func (x ErrorReason) Enum() *ErrorReason {
+	p := new(ErrorReason)
+	*p = x
+	return p
+}
+
+func (x ErrorReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ErrorReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_keeper_proto_enumTypes[0].Descriptor()
+}
+
+func (ErrorReason) Type() protoreflect.EnumType {
+	return &file_keeper_proto_enumTypes[0]
+}
+
+func (x ErrorReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
 type RegisterRequest struct {
 	state               protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Login    string                 `protobuf:"bytes,1,opt,name=login,proto3"`
@@ -823,7 +903,22 @@ const file_keeper_proto_rawDesc = "" +
 	"\x05since\x18\x01 \x01(\x03R\x05since\"_\n" +
 	"\x13ListChangesResponse\x12,\n" +
 	"\arecords\x18\x01 \x03(\v2\x12.keeper.RecordInfoR\arecords\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\x03R\brevision2\xfc\x02\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision*\xcc\x03\n" +
+	"\vErrorReason\x12\x1c\n" +
+	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aERROR_REASON_INVALID_INPUT\x10\x01\x12\x1c\n" +
+	"\x18ERROR_REASON_LOGIN_TAKEN\x10\x02\x12$\n" +
+	" ERROR_REASON_INVALID_CREDENTIALS\x10\x03\x12 \n" +
+	"\x1cERROR_REASON_UNAUTHENTICATED\x10\x04\x12\"\n" +
+	"\x1eERROR_REASON_INVALID_RECORD_ID\x10\x05\x12'\n" +
+	"#ERROR_REASON_INVALID_RECORD_VERSION\x10\x06\x12!\n" +
+	"\x1dERROR_REASON_INVALID_REVISION\x10\a\x12\x1e\n" +
+	"\x1aERROR_REASON_EMPTY_PAYLOAD\x10\b\x12\"\n" +
+	"\x1eERROR_REASON_PAYLOAD_TOO_LARGE\x10\t\x12!\n" +
+	"\x1dERROR_REASON_RECORD_NOT_FOUND\x10\n" +
+	"\x12!\n" +
+	"\x1dERROR_REASON_VERSION_CONFLICT\x10\v\x12\x1f\n" +
+	"\x1bERROR_REASON_LOGIN_TOO_LONG\x10\f2\xfc\x02\n" +
 	"\rKeeperService\x129\n" +
 	"\bRegister\x12\x17.keeper.RegisterRequest\x1a\x14.keeper.AuthResponse\x123\n" +
 	"\x05Login\x12\x14.keeper.LoginRequest\x1a\x14.keeper.AuthResponse\x12;\n" +
@@ -833,36 +928,38 @@ const file_keeper_proto_rawDesc = "" +
 	"\tGetRecord\x12\x18.keeper.GetRecordRequest\x1a\x0e.keeper.Record\x12F\n" +
 	"\vListChanges\x12\x1a.keeper.ListChangesRequest\x1a\x1b.keeper.ListChangesResponseB$Z\"github.com/GLEZH/GophKeeper/api;pbb\x06proto3"
 
+var file_keeper_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_keeper_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_keeper_proto_goTypes = []any{
-	(*RegisterRequest)(nil),       // 0: keeper.RegisterRequest
-	(*LoginRequest)(nil),          // 1: keeper.LoginRequest
-	(*AuthResponse)(nil),          // 2: keeper.AuthResponse
-	(*SaveRecordRequest)(nil),     // 3: keeper.SaveRecordRequest
-	(*DeleteRecordRequest)(nil),   // 4: keeper.DeleteRecordRequest
-	(*GetRecordRequest)(nil),      // 5: keeper.GetRecordRequest
-	(*RecordInfo)(nil),            // 6: keeper.RecordInfo
-	(*Record)(nil),                // 7: keeper.Record
-	(*ListChangesRequest)(nil),    // 8: keeper.ListChangesRequest
-	(*ListChangesResponse)(nil),   // 9: keeper.ListChangesResponse
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
+	(ErrorReason)(0),              // 0: keeper.ErrorReason
+	(*RegisterRequest)(nil),       // 1: keeper.RegisterRequest
+	(*LoginRequest)(nil),          // 2: keeper.LoginRequest
+	(*AuthResponse)(nil),          // 3: keeper.AuthResponse
+	(*SaveRecordRequest)(nil),     // 4: keeper.SaveRecordRequest
+	(*DeleteRecordRequest)(nil),   // 5: keeper.DeleteRecordRequest
+	(*GetRecordRequest)(nil),      // 6: keeper.GetRecordRequest
+	(*RecordInfo)(nil),            // 7: keeper.RecordInfo
+	(*Record)(nil),                // 8: keeper.Record
+	(*ListChangesRequest)(nil),    // 9: keeper.ListChangesRequest
+	(*ListChangesResponse)(nil),   // 10: keeper.ListChangesResponse
+	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
 }
 var file_keeper_proto_depIdxs = []int32{
-	10, // 0: keeper.RecordInfo.updated_at:type_name -> google.protobuf.Timestamp
-	6,  // 1: keeper.Record.info:type_name -> keeper.RecordInfo
-	6,  // 2: keeper.ListChangesResponse.records:type_name -> keeper.RecordInfo
-	0,  // 3: keeper.KeeperService.Register:input_type -> keeper.RegisterRequest
-	1,  // 4: keeper.KeeperService.Login:input_type -> keeper.LoginRequest
-	3,  // 5: keeper.KeeperService.SaveRecord:input_type -> keeper.SaveRecordRequest
-	4,  // 6: keeper.KeeperService.DeleteRecord:input_type -> keeper.DeleteRecordRequest
-	5,  // 7: keeper.KeeperService.GetRecord:input_type -> keeper.GetRecordRequest
-	8,  // 8: keeper.KeeperService.ListChanges:input_type -> keeper.ListChangesRequest
-	2,  // 9: keeper.KeeperService.Register:output_type -> keeper.AuthResponse
-	2,  // 10: keeper.KeeperService.Login:output_type -> keeper.AuthResponse
-	6,  // 11: keeper.KeeperService.SaveRecord:output_type -> keeper.RecordInfo
-	6,  // 12: keeper.KeeperService.DeleteRecord:output_type -> keeper.RecordInfo
-	7,  // 13: keeper.KeeperService.GetRecord:output_type -> keeper.Record
-	9,  // 14: keeper.KeeperService.ListChanges:output_type -> keeper.ListChangesResponse
+	11, // 0: keeper.RecordInfo.updated_at:type_name -> google.protobuf.Timestamp
+	7,  // 1: keeper.Record.info:type_name -> keeper.RecordInfo
+	7,  // 2: keeper.ListChangesResponse.records:type_name -> keeper.RecordInfo
+	1,  // 3: keeper.KeeperService.Register:input_type -> keeper.RegisterRequest
+	2,  // 4: keeper.KeeperService.Login:input_type -> keeper.LoginRequest
+	4,  // 5: keeper.KeeperService.SaveRecord:input_type -> keeper.SaveRecordRequest
+	5,  // 6: keeper.KeeperService.DeleteRecord:input_type -> keeper.DeleteRecordRequest
+	6,  // 7: keeper.KeeperService.GetRecord:input_type -> keeper.GetRecordRequest
+	9,  // 8: keeper.KeeperService.ListChanges:input_type -> keeper.ListChangesRequest
+	3,  // 9: keeper.KeeperService.Register:output_type -> keeper.AuthResponse
+	3,  // 10: keeper.KeeperService.Login:output_type -> keeper.AuthResponse
+	7,  // 11: keeper.KeeperService.SaveRecord:output_type -> keeper.RecordInfo
+	7,  // 12: keeper.KeeperService.DeleteRecord:output_type -> keeper.RecordInfo
+	8,  // 13: keeper.KeeperService.GetRecord:output_type -> keeper.Record
+	10, // 14: keeper.KeeperService.ListChanges:output_type -> keeper.ListChangesResponse
 	9,  // [9:15] is the sub-list for method output_type
 	3,  // [3:9] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
@@ -880,13 +977,14 @@ func file_keeper_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_keeper_proto_rawDesc), len(file_keeper_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_keeper_proto_goTypes,
 		DependencyIndexes: file_keeper_proto_depIdxs,
+		EnumInfos:         file_keeper_proto_enumTypes,
 		MessageInfos:      file_keeper_proto_msgTypes,
 	}.Build()
 	File_keeper_proto = out.File

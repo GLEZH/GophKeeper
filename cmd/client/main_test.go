@@ -20,7 +20,7 @@ func runClient(t *testing.T, args ...string) (string, error) {
 }
 
 func TestRun(t *testing.T) {
-	for _, key := range []string{"GOPHKEEPER_ADDRESS", "GOPHKEEPER_DATA_DIR", "GOPHKEEPER_CA_FILE", "GOPHKEEPER_INSECURE", "GOPHKEEPER_PASSWORD"} {
+	for _, key := range []string{"GOPHKEEPER_ADDRESS", "GOPHKEEPER_DATA_DIR", "GOPHKEEPER_CA_FILE", "GOPHKEEPER_PASSWORD"} {
 		value, ok := os.LookupEnv(key)
 		if ok {
 			t.Cleanup(func() { _ = os.Setenv(key, value) })

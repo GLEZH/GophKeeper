@@ -28,11 +28,11 @@ func TestNewClient(t *testing.T) {
 
 	t.Run("flags and command", func(t *testing.T) {
 		clearEnv(t)
-		cfg, args, err := NewClient([]string{"-a", "flag:3200", "-d", "flag-dir", "-ca", "flag-ca", "-insecure", "add", "login", "-name", "site"})
+		cfg, args, err := NewClient([]string{"-a", "flag:3200", "-d", "flag-dir", "-ca", "flag-ca", "add", "login", "-name", "site"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := Client{ServerAddress: "flag:3200", DataDir: "flag-dir", CAFile: "flag-ca", Insecure: true}
+		want := Client{ServerAddress: "flag:3200", DataDir: "flag-dir", CAFile: "flag-ca"}
 		if *cfg != want {
 			t.Fatalf("NewClient() = %+v, want %+v", cfg, want)
 		}
@@ -41,20 +41,26 @@ func TestNewClient(t *testing.T) {
 		}
 	})
 
-	t.Run("flags and env", func(t *testing.T) {
+	t.Run("env and flags", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("GOPHKEEPER_ADDRESS", "env:3201")
 		t.Setenv("GOPHKEEPER_DATA_DIR", "env-dir")
 		t.Setenv("GOPHKEEPER_CA_FILE", "env-ca")
-		t.Setenv("GOPHKEEPER_INSECURE", "false")
 		t.Setenv("GOPHKEEPER_PASSWORD", "master")
-		cfg, _, err := NewClient([]string{"-a", "flag:3200", "-d", "flag-dir", "-ca", "flag-ca", "-insecure"})
+		cfg, _, err := NewClient(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := Client{ServerAddress: "env:3201", DataDir: "env-dir", CAFile: "env-ca", Password: "master"}
 		if *cfg != want {
 			t.Fatalf("NewClient() = %+v, want %+v", cfg, want)
+		}
+		if cfg, _, err = NewClient([]string{"-a", "flag:3200", "-d", "flag-dir", "-ca", "flag-ca"}); err != nil {
+			t.Fatal(err)
+		}
+		want = Client{ServerAddress: "flag:3200", DataDir: "flag-dir", CAFile: "flag-ca", Password: "master"}
+		if *cfg != want {
+			t.Fatalf("NewClient() with flags = %+v, want %+v", cfg, want)
 		}
 	})
 
@@ -66,9 +72,8 @@ func TestNewClient(t *testing.T) {
 		if _, _, err := NewClient([]string{"-h"}); !errors.Is(err, flag.ErrHelp) {
 			t.Fatalf("help error = %v", err)
 		}
-		t.Setenv("GOPHKEEPER_INSECURE", "maybe")
-		if _, _, err := NewClient(nil); err == nil {
-			t.Fatal("invalid GOPHKEEPER_INSECURE error = nil")
+		if _, _, err := NewClient([]string{"-insecure"}); err == nil {
+			t.Fatal("removed -insecure flag error = nil")
 		}
 	})
 

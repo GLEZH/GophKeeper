@@ -24,8 +24,6 @@ export DB_USER
 export DB_PASSWORD
 export DB_TABLE_NAME
 export DB_SSLMODE
-export DATABASE_URI
-export TEST_DATABASE_URI
 export AUTH_SECRET
 
 develop:
@@ -64,11 +62,16 @@ local-down:
 migrate:
 	go run ./cmd/migrate -d "$(DATABASE_URI)" up
 
+# Unit tests, database tests run only when TEST_DATABASE_URI is set in the environment
 test:
 	go test -race -count=1 ./...
 
+# All tests against the database of make local
+test-integration:
+	TEST_DATABASE_URI="$(TEST_DATABASE_URI)" go test -race -count=1 ./...
+
 test-ci:
-	go test -race -coverpkg=$(COVERAGE_PACKAGES) -coverprofile=$(COVERAGE_FILE) -covermode=atomic -count=1 ./...
+	TEST_DATABASE_URI="$(TEST_DATABASE_URI)" go test -race -coverpkg=$(COVERAGE_PACKAGES) -coverprofile=$(COVERAGE_FILE) -covermode=atomic -count=1 ./...
 	go tool cover -func=$(COVERAGE_FILE) | tail -n 1
 	@coverage=$$(go tool cover -func=$(COVERAGE_FILE) | awk '/^total:/ {gsub("%", "", $$3); print $$3}'); awk -v coverage="$$coverage" 'BEGIN {if (coverage < $(COVERAGE_MIN)) {printf "coverage %.1f%% is below $(COVERAGE_MIN)%%\n", coverage; exit 1}}'
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
 	"github.com/GLEZH/GophKeeper/internal/usecase/vault"
@@ -36,18 +37,19 @@ Flags:
   -a address      server address (GOPHKEEPER_ADDRESS)
   -d directory    directory of the local vault (GOPHKEEPER_DATA_DIR)
   -ca file        trusted CA certificate file (GOPHKEEPER_CA_FILE)
-  -insecure       connect without TLS (GOPHKEEPER_INSECURE)
 
 Flags of add and edit:
-  -name, -meta                       any kind
-  -login, -password                  login
-  -text, -file                       text
-  -file                              binary
-  -number, -holder, -expiry, -cvv    card
+  -name, -meta         any kind
+  -login               login
+  -text, -file         text
+  -file                binary
+  -holder, -expiry     card
 
-Values that are not set by flags are asked interactively. The master password
-is asked by every command that reads or changes secrets, GOPHKEEPER_PASSWORD
-sets it for scripts
+Values that are not set by flags are asked interactively. The password, the
+card number and the CVV are never passed as arguments: add always asks for them
+without echo, edit asks for a new value when -password, -number or -cvv is set.
+The master password is asked by every command that reads or changes secrets,
+GOPHKEEPER_PASSWORD sets it for scripts
 `
 
 type vaultService interface {
@@ -67,26 +69,19 @@ type prompter interface {
 	Secret(ctx context.Context, label string) (string, error)
 }
 
-// Build describes the client binary
-type Build struct {
-	Version string
-	Date    string
-	Commit  string
-}
-
 // CLI runs GophKeeper commands
 type CLI struct {
 	vault    vaultService
 	prompt   prompter
 	out      io.Writer
-	build    Build
+	build    buildinfo.Info
 	password string
 }
 
 // New creates a command line interface
 //
 // A non-empty password is used as the master password instead of asking the user
-func New(vault vaultService, prompt prompter, out io.Writer, build Build, password string) *CLI {
+func New(vault vaultService, prompt prompter, out io.Writer, build buildinfo.Info, password string) *CLI {
 	return &CLI{vault: vault, prompt: prompt, out: out, build: build, password: password}
 }
 
@@ -102,7 +97,7 @@ func (c *CLI) Run(ctx context.Context, args []string) error {
 		c.usage()
 		return nil
 	case "version":
-		c.version()
+		c.build.Print(c.out)
 		return nil
 	case "register":
 		return c.register(ctx, args)
@@ -129,20 +124,6 @@ func (c *CLI) Run(ctx context.Context, args []string) error {
 
 func (c *CLI) usage() {
 	fmt.Fprint(c.out, usageText)
-}
-
-func (c *CLI) version() {
-	fmt.Fprintf(c.out, "Build version: %s\n", buildValue(c.build.Version))
-	fmt.Fprintf(c.out, "Build date: %s\n", buildValue(c.build.Date))
-	fmt.Fprintf(c.out, "Build commit: %s\n", buildValue(c.build.Commit))
-}
-
-func buildValue(value string) string {
-	if value == "" {
-		return "N/A"
-	}
-
-	return value
 }
 
 // parse reads command flags, the second result tells that the help was printed instead

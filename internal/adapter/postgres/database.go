@@ -3,10 +3,10 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -55,24 +55,37 @@ func NewDatabase(ctx context.Context, uri string) (*Database, error) {
 }
 
 // Migrate applies pending migrations
-func (d *Database) Migrate() error {
-	return d.runMigrations(func(db *sql.DB) error { return goose.Up(db, migrationsDir) })
+func (d *Database) Migrate(ctx context.Context) error {
+	return d.runMigrations(func(provider *goose.Provider) error {
+		_, err := provider.Up(ctx)
+		return err
+	})
 }
 
 // Down rolls back every migration
-func (d *Database) Down() error {
-	return d.runMigrations(func(db *sql.DB) error { return goose.DownTo(db, migrationsDir, 0) })
+func (d *Database) Down(ctx context.Context) error {
+	return d.runMigrations(func(provider *goose.Provider) error {
+		_, err := provider.DownTo(ctx, 0)
+		return err
+	})
 }
 
-func (d *Database) runMigrations(action func(*sql.DB) error) error {
-	goose.SetBaseFS(migrations)
-	defer goose.SetBaseFS(nil)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return err
+// runMigrations creates a goose provider for one run
+//
+// The provider keeps the dialect and the migration files in itself, so
+// concurrent runs do not share the global state of the goose package
+func (d *Database) runMigrations(action func(*goose.Provider) error) error {
+	files, err := fs.Sub(migrations, migrationsDir)
+	if err != nil {
+		return fmt.Errorf("open migrations: %w", err)
 	}
-	db := stdlib.OpenDBFromPool(d.pool)
-	defer db.Close()
-	return action(db)
+	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(d.pool), files)
+	if err != nil {
+		return fmt.Errorf("create migration provider: %w", err)
+	}
+	// Close releases only the database/sql wrapper, the pool stays open
+	defer provider.Close()
+	return action(provider)
 }
 
 // Pool returns the underlying connection pool

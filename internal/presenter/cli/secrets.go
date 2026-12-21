@@ -5,16 +5,22 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
 	"github.com/GLEZH/GophKeeper/internal/usecase/vault"
 )
 
-const outputFileMode = 0o600
+const (
+	outputFileMode = 0o600
+	// maxFileSize limits a file read into a secret, a larger one cannot fit into a record anyway
+	maxFileSize = record.MaxPayloadSize
+)
 
 // kindFlags lists the flags that make sense for every kind of secret
 var kindFlags = map[secret.Kind][]string{
@@ -25,27 +31,35 @@ var kindFlags = map[secret.Kind][]string{
 }
 
 // secretFlags holds the values of the flags shared by add and edit
+//
+// The password, the card number and the CVV are never taken from arguments:
+// they would stay in the shell history and in the process list. Edit has
+// boolean flags that ask for new values instead
 type secretFlags struct {
-	name, meta      string
-	login, password string
-	text, file      string
-	number, holder  string
-	expiry, cvv     string
-	set             map[string]bool
+	name, meta     string
+	login          string
+	text, file     string
+	holder, expiry string
+	password       bool
+	number         bool
+	cvv            bool
+	set            map[string]bool
 }
 
-func newSecretFlags(flags *flag.FlagSet) *secretFlags {
+func newSecretFlags(flags *flag.FlagSet, edit bool) *secretFlags {
 	values := &secretFlags{set: map[string]bool{}}
 	flags.StringVar(&values.name, "name", "", "name of the secret")
 	flags.StringVar(&values.meta, "meta", "", "free-form text attached to the secret")
 	flags.StringVar(&values.login, "login", "", "login")
-	flags.StringVar(&values.password, "password", "", "password")
 	flags.StringVar(&values.text, "text", "", "text")
 	flags.StringVar(&values.file, "file", "", "path to the file with the text or the binary data")
-	flags.StringVar(&values.number, "number", "", "card number")
 	flags.StringVar(&values.holder, "holder", "", "card holder")
 	flags.StringVar(&values.expiry, "expiry", "", "card expiry date, MM/YY")
-	flags.StringVar(&values.cvv, "cvv", "", "card security code")
+	if edit {
+		flags.BoolVar(&values.password, "password", false, "ask for a new password")
+		flags.BoolVar(&values.number, "number", false, "ask for a new card number")
+		flags.BoolVar(&values.cvv, "cvv", false, "ask for a new card security code")
+	}
 	return values
 }
 
@@ -71,9 +85,6 @@ func (f *secretFlags) apply(value *secret.Secret) error {
 	if f.set["login"] {
 		value.Credentials.Login = f.login
 	}
-	if f.set["password"] {
-		value.Credentials.Password = f.password
-	}
 	if f.set["text"] {
 		value.Text = f.text
 	}
@@ -81,9 +92,9 @@ func (f *secretFlags) apply(value *secret.Secret) error {
 		if f.set["text"] {
 			return errors.New("flags -text and -file cannot be used together")
 		}
-		content, err := os.ReadFile(f.file)
+		content, err := readSecretFile(f.file)
 		if err != nil {
-			return fmt.Errorf("read file: %w", err)
+			return err
 		}
 		if value.Kind == secret.KindText {
 			value.Text = string(content)
@@ -91,23 +102,81 @@ func (f *secretFlags) apply(value *secret.Secret) error {
 			value.Binary = secret.Binary{Filename: filepath.Base(f.file), Content: content}
 		}
 	}
-	if f.set["number"] {
-		number, err := secret.ParseCardNumber(f.number)
-		if err != nil {
-			return err
-		}
-		value.Card.Number = number
-	}
 	if f.set["holder"] {
 		value.Card.Holder = f.holder
 	}
 	if f.set["expiry"] {
 		value.Card.Expiry = f.expiry
 	}
-	if f.set["cvv"] {
-		value.Card.CVV = f.cvv
+	return nil
+}
+
+// askChanged asks for the new values that edit flags request
+func (c *CLI) askChanged(ctx context.Context, f *secretFlags, value *secret.Secret) error {
+	if f.password {
+		if err := c.askSecret(ctx, &value.Credentials.Password, "Password: "); err != nil {
+			return err
+		}
+	}
+	if f.number {
+		if err := c.askCardNumber(ctx, &value.Card); err != nil {
+			return err
+		}
+	}
+	if f.cvv {
+		return c.askSecret(ctx, &value.Card.CVV, "CVV: ")
 	}
 	return nil
+}
+
+// readSecretFile reads a file of at most maxFileSize bytes
+//
+// The limit is checked while reading, so a huge file or a device like
+// /dev/zero does not exhaust the memory
+func readSecretFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	if len(content) > maxFileSize {
+		return nil, fmt.Errorf("file %s is larger than %d bytes", path, maxFileSize)
+	}
+	return content, nil
+}
+
+// writePrivateFile replaces a file with new content readable only by the owner
+//
+// The data goes to a new temporary file that is renamed over the target, so the
+// permissions of an existing file are never reused and a failed write leaves it intact
+func writePrivateFile(path string, data []byte) (err error) {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = temp.Close()
+			_ = os.Remove(temp.Name())
+		}
+	}()
+	if err = temp.Chmod(outputFileMode); err != nil {
+		return err
+	}
+	if _, err = temp.Write(data); err != nil {
+		return err
+	}
+	if err = temp.Sync(); err != nil {
+		return err
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
 }
 
 func (c *CLI) add(ctx context.Context, args []string) error {
@@ -115,7 +184,7 @@ func (c *CLI) add(ctx context.Context, args []string) error {
 		return errors.New("expected a secret kind: login, text, binary or card")
 	}
 	flags := flag.NewFlagSet("add", flag.ContinueOnError)
-	values := newSecretFlags(flags)
+	values := newSecretFlags(flags, false)
 	if args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
 		_, err := c.parse(flags, args)
 		return err
@@ -169,9 +238,7 @@ func (c *CLI) askMissing(ctx context.Context, value *secret.Secret, set map[stri
 				return err
 			}
 		}
-		if !set["password"] {
-			return c.askSecret(ctx, &value.Credentials.Password, "Password: ")
-		}
+		return c.askSecret(ctx, &value.Credentials.Password, "Password: ")
 	case secret.KindText:
 		if !set["text"] && !set["file"] {
 			return c.askLine(ctx, &value.Text, "Text: ")
@@ -181,16 +248,8 @@ func (c *CLI) askMissing(ctx context.Context, value *secret.Secret, set map[stri
 			return errors.New("flag -file is required for binary secrets")
 		}
 	case secret.KindCard:
-		if !set["number"] {
-			var number string
-			if err := c.askSecret(ctx, &number, "Card number: "); err != nil {
-				return err
-			}
-			parsed, err := secret.ParseCardNumber(number)
-			if err != nil {
-				return err
-			}
-			value.Card.Number = parsed
+		if err := c.askCardNumber(ctx, &value.Card); err != nil {
+			return err
 		}
 		if !set["holder"] {
 			if err := c.askLine(ctx, &value.Card.Holder, "Holder: "); err != nil {
@@ -202,10 +261,21 @@ func (c *CLI) askMissing(ctx context.Context, value *secret.Secret, set map[stri
 				return err
 			}
 		}
-		if !set["cvv"] {
-			return c.askSecret(ctx, &value.Card.CVV, "CVV: ")
-		}
+		return c.askSecret(ctx, &value.Card.CVV, "CVV: ")
 	}
+	return nil
+}
+
+func (c *CLI) askCardNumber(ctx context.Context, card *secret.Card) error {
+	var number string
+	if err := c.askSecret(ctx, &number, "Card number: "); err != nil {
+		return err
+	}
+	parsed, err := secret.ParseCardNumber(number)
+	if err != nil {
+		return err
+	}
+	card.Number = parsed
 	return nil
 }
 
@@ -273,7 +343,7 @@ func (c *CLI) get(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "Use -o <file> to save the data")
 		return nil
 	}
-	if err = os.WriteFile(*output, item.Secret.Binary.Content, outputFileMode); err != nil {
+	if err = writePrivateFile(*output, item.Secret.Binary.Content); err != nil {
 		return fmt.Errorf("write file: %w", err)
 	}
 	fmt.Fprintf(c.out, "Saved to %s\n", *output)
@@ -309,7 +379,7 @@ func (c *CLI) show(item vault.Item) {
 func (c *CLI) edit(ctx context.Context, args []string) error {
 	leading, args := splitReference(args)
 	flags := flag.NewFlagSet("edit", flag.ContinueOnError)
-	values := newSecretFlags(flags)
+	values := newSecretFlags(flags, true)
 	if done, err := c.parse(flags, args); done || err != nil {
 		return err
 	}
@@ -332,6 +402,9 @@ func (c *CLI) edit(ctx context.Context, args []string) error {
 		return errors.New("nothing to change, set at least one flag")
 	}
 	if err = values.apply(&item.Secret); err != nil {
+		return err
+	}
+	if err = c.askChanged(ctx, values, &item.Secret); err != nil {
 		return err
 	}
 	if err = c.vault.Update(password, item.ID, item.Secret); err != nil {

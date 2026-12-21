@@ -10,7 +10,16 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 )
 
-const tokenTTL = 24 * time.Hour
+const (
+	tokenTTL = 24 * time.Hour
+	// MinSecretLength is the shortest signing secret in bytes, HS256 needs a key of at least 256 bits
+	MinSecretLength = 32
+	// minSecretSymbols rejects long secrets made of a few repeated characters
+	minSecretSymbols = 8
+)
+
+// ErrWeakSecret reports a signing secret that is too short or too simple
+var ErrWeakSecret = fmt.Errorf("authentication secret must be at least %d random bytes", MinSecretLength)
 
 // TokenManager issues and verifies signed access tokens
 type TokenManager struct {
@@ -19,8 +28,28 @@ type TokenManager struct {
 }
 
 // NewTokenManager creates a token manager with an HMAC secret
-func NewTokenManager(secret string) *TokenManager {
-	return &TokenManager{secret: []byte(secret), now: time.Now}
+//
+// A secret shorter than MinSecretLength or made of a few repeated characters is rejected
+func NewTokenManager(secret string) (*TokenManager, error) {
+	if err := CheckSecret(secret); err != nil {
+		return nil, err
+	}
+	return &TokenManager{secret: []byte(secret), now: time.Now}, nil
+}
+
+// CheckSecret reports ErrWeakSecret for a secret that is unsafe for signing tokens
+func CheckSecret(secret string) error {
+	if len(secret) < MinSecretLength {
+		return ErrWeakSecret
+	}
+	symbols := map[byte]struct{}{}
+	for i := 0; i < len(secret); i++ {
+		symbols[secret[i]] = struct{}{}
+	}
+	if len(symbols) < minSecretSymbols {
+		return ErrWeakSecret
+	}
+	return nil
 }
 
 // Issue signs a token for a user

@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	pb "github.com/GLEZH/GophKeeper/api"
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
 	"github.com/GLEZH/GophKeeper/internal/config"
-	"github.com/GLEZH/GophKeeper/internal/presenter/cli"
+	grpcapi "github.com/GLEZH/GophKeeper/internal/presenter/grpc"
+	"github.com/GLEZH/GophKeeper/internal/tlstest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -96,17 +98,23 @@ func (k *memoryKeeper) store(id string, payload []byte, version int64, deleted b
 	return info
 }
 
-func startKeeper(t *testing.T) string {
+// startKeeper serves the in-memory keeper over TLS and returns its address with the trusted certificate file
+func startKeeper(t *testing.T) (string, string) {
 	t.Helper()
+	certFile, keyFile := tlstest.Files(t)
+	transport, err := grpcapi.TransportCredentials(certFile, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.Creds(transport))
 	pb.RegisterKeeperServiceServer(server, &memoryKeeper{records: map[string]*pb.Record{}})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	return listener.Addr().String()
+	return listener.Addr().String(), certFile
 }
 
 // device is one installation of the client with its own vault directory
@@ -117,21 +125,36 @@ type device struct {
 
 func (d device) run(args ...string) (string, error) {
 	d.t.Helper()
-	input, err := os.Open(os.DevNull)
+	return d.answer("", args...)
+}
+
+// answer runs a command that reads the given answers from its input, one per line
+func (d device) answer(answers string, args ...string) (string, error) {
+	d.t.Helper()
+	path := filepath.Join(d.t.TempDir(), "input")
+	if err := os.WriteFile(path, []byte(answers), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	input, err := os.Open(path)
 	if err != nil {
 		d.t.Fatal(err)
 	}
 	defer input.Close()
 	var output, prompts bytes.Buffer
-	application := New(d.cfg, cli.Build{Version: "test"}, input, &output, &prompts)
+	application := New(d.cfg, buildinfo.Info{Version: "test"}, input, &output, &prompts)
 	defer application.Close()
-	err = application.Run(context.Background(), args)
+	err = application.Run(d.t.Context(), args)
 	return output.String(), err
 }
 
 func (d device) mustRun(args ...string) string {
 	d.t.Helper()
-	output, err := d.run(args...)
+	return d.mustAnswer("", args...)
+}
+
+func (d device) mustAnswer(answers string, args ...string) string {
+	d.t.Helper()
+	output, err := d.answer(answers, args...)
 	if err != nil {
 		d.t.Fatalf("gophkeeper %s: %v", strings.Join(args, " "), err)
 	}
@@ -139,9 +162,9 @@ func (d device) mustRun(args ...string) string {
 }
 
 func TestApp(t *testing.T) {
-	address := startKeeper(t)
+	address, certFile := startKeeper(t)
 	newDevice := func() device {
-		return device{t: t, cfg: &config.Client{ServerAddress: address, DataDir: filepath.Join(t.TempDir(), "vault"), Insecure: true, Password: "master password"}}
+		return device{t: t, cfg: &config.Client{ServerAddress: address, DataDir: filepath.Join(t.TempDir(), "vault"), CAFile: certFile, Password: "master password"}}
 	}
 	laptop, phone := newDevice(), newDevice()
 
@@ -157,10 +180,10 @@ func TestApp(t *testing.T) {
 	if err := os.WriteFile(file, []byte{0, 1, 2, 255}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	laptop.mustRun("add", "login", "-name", "site", "-meta", "https://example.com", "-login", "gopher", "-password", "secret")
+	laptop.mustAnswer("secret\n", "add", "login", "-name", "site", "-meta", "https://example.com", "-login", "gopher")
 	laptop.mustRun("add", "text", "-name", "note", "-text", "some text")
 	laptop.mustRun("add", "binary", "-name", "key", "-file", file)
-	laptop.mustRun("add", "card", "-name", "card", "-number", "4111 1111 1111 1111", "-holder", "GOPHER", "-expiry", "12/30", "-cvv", "123")
+	laptop.mustAnswer("4111 1111 1111 1111\n123\n", "add", "card", "-name", "card", "-holder", "GOPHER", "-expiry", "12/30")
 	if output := laptop.mustRun("sync"); output != "Synchronized: 0 received, 4 sent\n" {
 		t.Fatalf("sync = %q", output)
 	}
@@ -200,7 +223,7 @@ func TestApp(t *testing.T) {
 	phone.mustRun("edit", "note", "-text", "from phone")
 	phone.mustRun("delete", "key")
 	phone.mustRun("sync")
-	laptop.mustRun("edit", "site", "-password", "changed")
+	laptop.mustAnswer("changed\n", "edit", "site", "-password")
 	laptop.mustRun("sync")
 	list := laptop.mustRun("list")
 	if strings.Contains(list, "key") || !strings.Contains(list, "note") {
