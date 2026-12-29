@@ -5,34 +5,26 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
 const clientDirName = "gophkeeper"
 
-// Client contains the client settings
-//
-// Password is the master password taken from the environment, an empty value means asking the user
+// Client contains the client settings, an empty Password means asking the user
 type Client struct {
 	ServerAddress string
 	DataDir       string
 	CAFile        string
-	Insecure      bool
 	Password      string
 }
 
-// NewClient parses the client settings and returns the arguments that follow the flags
-//
-// Environment variables override flags. The vault is kept in the user
-// configuration directory unless another directory is set
+// NewClient parses the client settings and returns the remaining arguments, flags win over the environment
 func NewClient(args []string) (*Client, []string, error) {
-	cfg := &Client{}
+	cfg := &Client{Password: os.Getenv("GOPHKEEPER_PASSWORD")}
 	flags := flag.NewFlagSet("gophkeeper", flag.ContinueOnError)
-	flags.StringVar(&cfg.ServerAddress, "a", defaultAddress, "server address")
-	flags.StringVar(&cfg.DataDir, "d", "", "directory of the local vault")
-	flags.StringVar(&cfg.CAFile, "ca", "", "path to a trusted CA certificate file")
-	flags.BoolVar(&cfg.Insecure, "insecure", false, "connect without TLS")
+	flags.StringVar(&cfg.ServerAddress, "a", fromEnv("GOPHKEEPER_ADDRESS", defaultAddress), "server address (GOPHKEEPER_ADDRESS)")
+	flags.StringVar(&cfg.DataDir, "d", fromEnv("GOPHKEEPER_DATA_DIR", ""), "directory of the local vault (GOPHKEEPER_DATA_DIR)")
+	flags.StringVar(&cfg.CAFile, "ca", fromEnv("GOPHKEEPER_CA_FILE", ""), "path to a trusted CA certificate file (GOPHKEEPER_CA_FILE)")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Usage: gophkeeper [flags] <command> [arguments]")
 		flags.PrintDefaults()
@@ -42,17 +34,6 @@ func NewClient(args []string) (*Client, []string, error) {
 		return nil, nil, err
 	}
 
-	override(&cfg.ServerAddress, "GOPHKEEPER_ADDRESS")
-	override(&cfg.DataDir, "GOPHKEEPER_DATA_DIR")
-	override(&cfg.CAFile, "GOPHKEEPER_CA_FILE")
-	override(&cfg.Password, "GOPHKEEPER_PASSWORD")
-	if value, ok := os.LookupEnv("GOPHKEEPER_INSECURE"); ok {
-		insecure, err := strconv.ParseBool(value)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse GOPHKEEPER_INSECURE: %w", err)
-		}
-		cfg.Insecure = insecure
-	}
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {

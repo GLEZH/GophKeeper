@@ -20,8 +20,6 @@ const (
 )
 
 // Store reads and writes the vault file
-//
-// Secrets are stored encrypted, the access token is the only sensitive value kept as is
 type Store struct {
 	path string
 }
@@ -79,9 +77,7 @@ func (s *Store) Load() (vault.State, error) {
 	return state, nil
 }
 
-// Save replaces the vault file
-//
-// The data is written to a temporary file first, so a failure never leaves a half-written vault
+// Save atomically replaces the vault file
 func (s *Store) Save(state vault.State) error {
 	stored := stateFile{
 		Login:    state.Login,

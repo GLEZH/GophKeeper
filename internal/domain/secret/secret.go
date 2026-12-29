@@ -39,9 +39,7 @@ type Binary struct {
 	Content  []byte
 }
 
-// Secret is one item of private data with free-form metadata
-//
-// Only the field that matches Kind is used
+// Secret is one item of private data, only the field matching Kind is used
 type Secret struct {
 	Name        string
 	Metadata    string

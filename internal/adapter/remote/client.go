@@ -13,10 +13,10 @@ import (
 	pb "github.com/GLEZH/GophKeeper/api"
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -24,36 +24,50 @@ import (
 const (
 	operationTimeout = 15 * time.Second
 	metadataKey      = "authorization"
+	// errorDomain is the domain of the google.rpc.ErrorInfo details sent by the server
+	errorDomain = "gophkeeper"
 )
 
-// invalidArguments lists the domain errors that the server reports as invalid arguments
-var invalidArguments = []error{
-	user.ErrInvalidInput,
-	record.ErrInvalidID,
-	record.ErrInvalidVersion,
-	record.ErrInvalidRevision,
-	record.ErrEmptyPayload,
-	record.ErrPayloadTooLarge,
+var reasons = map[string]error{
+	pb.ErrorReason_ERROR_REASON_INVALID_INPUT.String():          user.ErrInvalidInput,
+	pb.ErrorReason_ERROR_REASON_LOGIN_TOO_LONG.String():         user.ErrLoginTooLong,
+	pb.ErrorReason_ERROR_REASON_LOGIN_TAKEN.String():            user.ErrLoginTaken,
+	pb.ErrorReason_ERROR_REASON_INVALID_CREDENTIALS.String():    user.ErrInvalidCredentials,
+	pb.ErrorReason_ERROR_REASON_UNAUTHENTICATED.String():        user.ErrUnauthenticated,
+	pb.ErrorReason_ERROR_REASON_INVALID_RECORD_ID.String():      record.ErrInvalidID,
+	pb.ErrorReason_ERROR_REASON_INVALID_RECORD_VERSION.String(): record.ErrInvalidVersion,
+	pb.ErrorReason_ERROR_REASON_INVALID_REVISION.String():       record.ErrInvalidRevision,
+	pb.ErrorReason_ERROR_REASON_EMPTY_PAYLOAD.String():          record.ErrEmptyPayload,
+	pb.ErrorReason_ERROR_REASON_PAYLOAD_TOO_LARGE.String():      record.ErrPayloadTooLarge,
+	pb.ErrorReason_ERROR_REASON_RECORD_NOT_FOUND.String():       record.ErrNotFound,
+	pb.ErrorReason_ERROR_REASON_VERSION_CONFLICT.String():       record.ErrVersionConflict,
 }
 
-// Client calls the KeeperService of a server
-//
-// The connection is set up by the first call, so commands that work offline do
-// not depend on the network settings. The client must not be used concurrently
+// serverError keeps the original gRPC status behind a domain error
+type serverError struct {
+	err    error
+	status error
+}
+
+func (e *serverError) Error() string {
+	return e.err.Error()
+}
+
+func (e *serverError) Unwrap() []error {
+	return []error{e.err, e.status}
+}
+
+// Client calls the KeeperService, connects on the first call and is not safe for concurrent use
 type Client struct {
-	address   string
-	caFile    string
-	plaintext bool
-	conn      *grpc.ClientConn
-	api       pb.KeeperServiceClient
+	address string
+	caFile  string
+	conn    *grpc.ClientConn
+	api     pb.KeeperServiceClient
 }
 
-// NewClient creates a client for the server address
-//
-// TLS with the system certificates is used by default, caFile adds a trusted
-// certificate and plaintext turns the encryption off
-func NewClient(address, caFile string, plaintext bool) *Client {
-	return &Client{address: address, caFile: caFile, plaintext: plaintext}
+// NewClient creates a TLS client, caFile adds a trusted certificate to the system ones
+func NewClient(address, caFile string) *Client {
+	return &Client{address: address, caFile: caFile}
 }
 
 // Register creates a user and returns an access token
@@ -166,7 +180,7 @@ func (c *Client) connect() (pb.KeeperServiceClient, error) {
 	if c.api != nil {
 		return c.api, nil
 	}
-	transport, err := transportCredentials(c.caFile, c.plaintext)
+	transport, err := transportCredentials(c.caFile)
 	if err != nil {
 		return nil, err
 	}
@@ -178,10 +192,7 @@ func (c *Client) connect() (pb.KeeperServiceClient, error) {
 	return c.api, nil
 }
 
-func transportCredentials(caFile string, plaintext bool) (credentials.TransportCredentials, error) {
-	if plaintext {
-		return insecure.NewCredentials(), nil
-	}
+func transportCredentials(caFile string) (credentials.TransportCredentials, error) {
 	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
 		data, err := os.ReadFile(caFile)
@@ -212,32 +223,40 @@ func toRecord(info *pb.RecordInfo) record.Record {
 	}
 }
 
-// domainError turns a gRPC status back into the domain error it was made from
-//
-// The meaning of an authentication failure depends on the method, so the caller names it
+// domainError maps a gRPC status to a domain error by its reason or, without one, by its code
 func domainError(err error, unauthenticated error) error {
-	message := status.Convert(err).Message()
-	switch status.Code(err) {
-	case codes.AlreadyExists:
-		return user.ErrLoginTaken
-	case codes.Unauthenticated:
-		return unauthenticated
-	case codes.NotFound:
-		return record.ErrNotFound
-	case codes.Aborted:
-		return record.ErrVersionConflict
-	case codes.InvalidArgument:
-		for _, known := range invalidArguments {
-			if message == known.Error() {
-				return known
-			}
-		}
-		return fmt.Errorf("server rejected the request: %s", message)
-	case codes.Unavailable:
-		return fmt.Errorf("server is unavailable: %s", message)
-	case codes.DeadlineExceeded:
-		return fmt.Errorf("server did not answer in time: %s", message)
-	default:
-		return fmt.Errorf("server error: %s", message)
+	answer := status.Convert(err)
+	if known, ok := reasons[reason(answer)]; ok {
+		return &serverError{err: known, status: err}
 	}
+	message := answer.Message()
+	var known error
+	switch answer.Code() {
+	case codes.AlreadyExists:
+		known = user.ErrLoginTaken
+	case codes.Unauthenticated:
+		known = unauthenticated
+	case codes.NotFound:
+		known = record.ErrNotFound
+	case codes.Aborted:
+		known = record.ErrVersionConflict
+	case codes.InvalidArgument:
+		known = fmt.Errorf("server rejected the request: %s", message)
+	case codes.Unavailable:
+		known = fmt.Errorf("server is unavailable: %s", message)
+	case codes.DeadlineExceeded:
+		known = fmt.Errorf("server did not answer in time: %s", message)
+	default:
+		known = fmt.Errorf("server error: %s", message)
+	}
+	return &serverError{err: known, status: err}
+}
+
+func reason(answer *status.Status) string {
+	for _, detail := range answer.Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == errorDomain {
+			return info.GetReason()
+		}
+	}
+	return ""
 }

@@ -8,9 +8,7 @@ import (
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
 	usecaseauth "github.com/GLEZH/GophKeeper/internal/usecase/auth"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 // MetadataKey is the gRPC metadata key that carries the access token as "Bearer <token>"
@@ -46,11 +44,11 @@ func (s *Server) authenticate(ctx context.Context, req any, info *grpc.UnaryServ
 	}
 	token := tokenFromMetadata(ctx)
 	if token == "" {
-		return nil, status.Error(codes.Unauthenticated, user.ErrUnauthenticated.Error())
+		return nil, s.statusError(user.ErrUnauthenticated)
 	}
 	userID, err := s.tokens.Verify(token)
 	if err != nil {
-		return nil, status.Error(codes.Unauthenticated, user.ErrUnauthenticated.Error())
+		return nil, s.statusError(user.ErrUnauthenticated)
 	}
 	return handler(withUserID(ctx, userID), req)
 }

@@ -36,11 +36,7 @@ func NewKeyDeriver() *KeyDeriver {
 	return &KeyDeriver{time: argonTime, memory: argonMemory, threads: argonThreads}
 }
 
-// Derive computes the master key with Argon2id and splits it into two independent keys with HKDF
-//
-// The login is the salt, so every client of a user gets the same keys without
-// asking the server. The authentication key is safe to send to the server: the
-// master key and the encryption key cannot be computed from it
+// Derive computes the master key with Argon2id salted by the login and splits it into auth and encryption keys with HKDF
 func (d *KeyDeriver) Derive(login, password string) (vault.Keys, error) {
 	salt := sha256.Sum256([]byte(login))
 	master := argon2.IDKey([]byte(password), salt[:], d.time, d.memory, d.threads, keySize)

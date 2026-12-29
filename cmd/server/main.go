@@ -3,15 +3,17 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"errors"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/GLEZH/GophKeeper/internal/app/server"
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
 	"github.com/GLEZH/GophKeeper/internal/config"
+	"go.uber.org/zap"
 )
 
 var (
@@ -21,20 +23,28 @@ var (
 )
 
 func main() {
-	printBuildInfo(os.Stdout)
-	if err := run(os.Args[1:]); err != nil {
+	buildInfo().Print(os.Stdout)
+	logger, err := zap.NewProduction()
+	if err != nil {
 		log.Fatal(err)
 	}
+	if err = run(os.Args[1:], logger); err != nil {
+		logger.Fatal("server stopped", zap.Error(err))
+	}
+	_ = logger.Sync()
 }
 
-func run(args []string) error {
+func run(args []string, logger *zap.Logger) error {
 	cfg, err := config.NewServer(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	application, err := server.New(ctx, cfg)
+	application, err := server.New(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -42,16 +52,7 @@ func run(args []string) error {
 	return application.Run(ctx)
 }
 
-func printBuildInfo(w io.Writer) {
-	fmt.Fprintf(w, "Build version: %s\n", buildValue(buildVersion))
-	fmt.Fprintf(w, "Build date: %s\n", buildValue(buildDate))
-	fmt.Fprintf(w, "Build commit: %s\n", buildValue(buildCommit))
-}
-
-func buildValue(value string) string {
-	if value == "" {
-		return "N/A"
-	}
-
-	return value
+// buildInfo collects the values that -ldflags set at build time
+func buildInfo() buildinfo.Info {
+	return buildinfo.Info{Version: buildVersion, Date: buildDate, Commit: buildCommit}
 }

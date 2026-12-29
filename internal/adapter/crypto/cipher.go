@@ -19,9 +19,7 @@ func NewCipher() *Cipher {
 	return &Cipher{random: rand.Reader}
 }
 
-// Seal encrypts plaintext and authenticates it together with the additional data
-//
-// The result is a random nonce followed by the ciphertext
+// Seal encrypts plaintext, authenticates the additional data and prepends a random nonce
 func (c *Cipher) Seal(key, plaintext, additional []byte) ([]byte, error) {
 	aead, err := newAEAD(key)
 	if err != nil {

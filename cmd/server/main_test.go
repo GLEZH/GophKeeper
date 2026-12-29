@@ -1,27 +1,19 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"testing"
+
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
+	"go.uber.org/zap"
 )
 
-func TestPrintBuildInfo(t *testing.T) {
-	buildVersion, buildDate, buildCommit = "", "", ""
-	var output bytes.Buffer
-	printBuildInfo(&output)
-	want := "Build version: N/A\nBuild date: N/A\nBuild commit: N/A\n"
-	if output.String() != want {
-		t.Fatalf("printBuildInfo() = %q, want %q", output.String(), want)
-	}
-
+func TestBuildInfo(t *testing.T) {
 	buildVersion, buildDate, buildCommit = "v1.0.0", "2026-12-16T10:00:00Z", "abc1234"
 	t.Cleanup(func() { buildVersion, buildDate, buildCommit = "", "", "" })
-	output.Reset()
-	printBuildInfo(&output)
-	want = "Build version: v1.0.0\nBuild date: 2026-12-16T10:00:00Z\nBuild commit: abc1234\n"
-	if output.String() != want {
-		t.Fatalf("printBuildInfo() = %q, want %q", output.String(), want)
+	want := buildinfo.Info{Version: "v1.0.0", Date: "2026-12-16T10:00:00Z", Commit: "abc1234"}
+	if got := buildInfo(); got != want {
+		t.Fatalf("buildInfo() = %+v, want %+v", got, want)
 	}
 }
 
@@ -33,10 +25,13 @@ func TestRunErrors(t *testing.T) {
 		}
 		_ = os.Unsetenv(key)
 	}
-	if err := run([]string{"-unknown"}); err == nil {
+	if err := run([]string{"-h"}, zap.NewNop()); err != nil {
+		t.Fatalf("run() with -h error = %v", err)
+	}
+	if err := run([]string{"-unknown"}, zap.NewNop()); err == nil {
 		t.Fatal("run() with an unknown flag error = nil")
 	}
-	if err := run([]string{"-a", "127.0.0.1:0"}); err == nil {
+	if err := run([]string{"-a", "127.0.0.1:0"}, zap.NewNop()); err == nil {
 		t.Fatal("run() without a secret error = nil")
 	}
 }

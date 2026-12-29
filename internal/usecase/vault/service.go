@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
@@ -17,20 +18,14 @@ const (
 	keyCheckInfo = "key check"
 )
 
-// Item is a decrypted secret of the local vault
-//
-// Synced is false while the secret has changes that were not uploaded
+// Item is a decrypted secret, Synced is false while it has unsent changes
 type Item struct {
 	ID     record.ID
 	Secret secret.Secret
 	Synced bool
 }
 
-// Service manages the local vault of one user
-//
-// Every operation on secrets takes the master password: the encryption key is
-// derived from it and is never stored. The derived keys are remembered only
-// for the lifetime of the service, which must not be used concurrently
+// Service manages the local vault of one user and must not be used concurrently
 type Service struct {
 	server server
 	store  stateStore
@@ -58,9 +53,6 @@ func (s *Service) Register(ctx context.Context, login, password string) error {
 }
 
 // Login authenticates on the server and binds the local vault to the user
-//
-// Secrets of the same user are kept, the vault of another user is replaced
-// unless it has changes that were not uploaded
 func (s *Service) Login(ctx context.Context, login, password string) error {
 	return s.authorize(ctx, login, password, s.server.Login)
 }
@@ -70,12 +62,15 @@ func (s *Service) authorize(ctx context.Context, login, password string, call fu
 	if login == "" || password == "" {
 		return user.ErrInvalidInput
 	}
+	if utf8.RuneCountInString(login) > user.MaxLoginLength {
+		return user.ErrLoginTooLong
+	}
 	state, err := s.store.Load()
 	if err != nil {
 		return err
 	}
 	if state.Login != "" && state.Login != login && hasUnsynced(state) {
-		return secret.ErrUnsyncedChanges
+		return ErrUnsyncedChanges
 	}
 	keys, err := s.derive(login, password)
 	if err != nil {
@@ -96,16 +91,14 @@ func (s *Service) authorize(ctx context.Context, login, password string, call fu
 	return s.store.Save(state)
 }
 
-// Logout removes the local vault
-//
-// Changes that were not uploaded are kept unless force is set
+// Logout removes the local vault, unsent changes block it unless force is set
 func (s *Service) Logout(force bool) error {
 	state, err := s.store.Load()
 	if err != nil {
 		return err
 	}
 	if !force && hasUnsynced(state) {
-		return secret.ErrUnsyncedChanges
+		return ErrUnsyncedChanges
 	}
 	s.cache = unlocked{}
 	return s.store.Clear()
@@ -159,7 +152,7 @@ func (s *Service) Update(password string, id record.ID, value secret.Secret) err
 	}
 	index := indexOf(state.Entries, id)
 	if index < 0 || state.Entries[index].Deleted {
-		return secret.ErrNotFound
+		return ErrNotFound
 	}
 	payload, err := s.seal(keys, id, value)
 	if err != nil {
@@ -169,9 +162,7 @@ func (s *Service) Update(password string, id record.ID, value secret.Secret) err
 	return s.store.Save(state)
 }
 
-// Delete removes a secret found by its ID or by its exact name
-//
-// A secret that was uploaded before stays in the vault as a deletion mark until the next synchronization
+// Delete removes a secret by ID or name, an uploaded one stays as a deletion mark until sync
 func (s *Service) Delete(password, reference string) error {
 	state, keys, err := s.unlock(password)
 	if err != nil {
@@ -201,17 +192,17 @@ func (s *Service) unlock(password string) (State, Keys, error) {
 		return State{}, Keys{}, err
 	}
 	if state.Login == "" {
-		return State{}, Keys{}, secret.ErrNotLoggedIn
+		return State{}, Keys{}, ErrNotLoggedIn
 	}
 	if password == "" {
-		return State{}, Keys{}, secret.ErrInvalidPassword
+		return State{}, Keys{}, ErrInvalidPassword
 	}
 	keys, err := s.derive(state.Login, password)
 	if err != nil {
 		return State{}, Keys{}, err
 	}
 	if _, err = s.cipher.Open(keys.Encryption, state.KeyCheck, []byte(keyCheckInfo)); err != nil {
-		return State{}, Keys{}, secret.ErrInvalidPassword
+		return State{}, Keys{}, ErrInvalidPassword
 	}
 	return state, keys, nil
 }
@@ -297,11 +288,11 @@ func find(items []Item, reference string) (Item, error) {
 	}
 	switch len(found) {
 	case 0:
-		return Item{}, secret.ErrNotFound
+		return Item{}, ErrNotFound
 	case 1:
 		return found[0], nil
 	default:
-		return Item{}, secret.ErrAmbiguousName
+		return Item{}, ErrAmbiguousName
 	}
 }
 

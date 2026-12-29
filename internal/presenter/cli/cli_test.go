@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
 	"github.com/GLEZH/GophKeeper/internal/domain/record"
 	"github.com/GLEZH/GophKeeper/internal/domain/secret"
 	"github.com/GLEZH/GophKeeper/internal/domain/user"
@@ -72,7 +74,7 @@ func (f *fakeVault) Get(password, reference string) (vault.Item, error) {
 			return item, nil
 		}
 	}
-	return vault.Item{}, secret.ErrNotFound
+	return vault.Item{}, vault.ErrNotFound
 }
 
 func (f *fakeVault) Update(_ string, id record.ID, value secret.Secret) error {
@@ -119,37 +121,39 @@ func testItems() []vault.Item {
 }
 
 // run executes a command with the master password taken from the environment
-func run(service *fakeVault, prompt *fakePrompt, args ...string) (string, error) {
-	return runWithPassword("master", service, prompt, args...)
+func run(t *testing.T, service *fakeVault, prompt *fakePrompt, args ...string) (string, error) {
+	t.Helper()
+	return runWithPassword(t, "master", service, prompt, args...)
 }
 
-func runWithPassword(password string, service *fakeVault, prompt *fakePrompt, args ...string) (string, error) {
+func runWithPassword(t *testing.T, password string, service *fakeVault, prompt *fakePrompt, args ...string) (string, error) {
+	t.Helper()
 	var output bytes.Buffer
-	build := Build{Version: "v1.0.0", Date: "2026-12-16T10:00:00Z", Commit: "abc1234"}
-	err := New(service, prompt, &output, build, password).Run(context.Background(), args)
+	build := buildinfo.Info{Version: "v1.0.0", Date: "2026-12-16T10:00:00Z", Commit: "abc1234"}
+	err := New(service, prompt, &output, build, password).Run(t.Context(), args)
 	return output.String(), err
 }
 
 func TestUsageAndVersion(t *testing.T) {
 	for _, args := range [][]string{nil, {"help"}} {
-		output, err := run(&fakeVault{}, &fakePrompt{}, args...)
+		output, err := run(t, &fakeVault{}, &fakePrompt{}, args...)
 		if err != nil || !strings.Contains(output, "Usage:") || !strings.Contains(output, "register") {
 			t.Fatalf("Run(%v) = %q, %v", args, output, err)
 		}
 	}
-	output, err := run(&fakeVault{}, &fakePrompt{}, "version")
+	output, err := run(t, &fakeVault{}, &fakePrompt{}, "version")
 	want := "Build version: v1.0.0\nBuild date: 2026-12-16T10:00:00Z\nBuild commit: abc1234\n"
 	if err != nil || output != want {
 		t.Fatalf("version = %q, %v, want %q", output, err, want)
 	}
 	var empty bytes.Buffer
-	if err = New(&fakeVault{}, &fakePrompt{}, &empty, Build{}, "").Run(context.Background(), []string{"version"}); err != nil {
+	if err = New(&fakeVault{}, &fakePrompt{}, &empty, buildinfo.Info{}, "").Run(t.Context(), []string{"version"}); err != nil {
 		t.Fatal(err)
 	}
 	if want = "Build version: N/A\nBuild date: N/A\nBuild commit: N/A\n"; empty.String() != want {
 		t.Fatalf("version = %q, want %q", empty.String(), want)
 	}
-	if _, err = run(&fakeVault{}, &fakePrompt{}, "unknown"); err == nil {
+	if _, err = run(t, &fakeVault{}, &fakePrompt{}, "unknown"); err == nil {
 		t.Fatal("unknown command error = nil")
 	}
 }
@@ -157,14 +161,14 @@ func TestUsageAndVersion(t *testing.T) {
 func TestCommandHelp(t *testing.T) {
 	for _, command := range []string{"register", "login", "logout", "sync", "add", "list", "get", "edit", "delete"} {
 		service := &fakeVault{}
-		output, err := run(service, &fakePrompt{}, command, "-h")
+		output, err := run(t, service, &fakePrompt{}, command, "-h")
 		if err != nil || !strings.Contains(output, "Flags of "+command) {
 			t.Fatalf("%s -h = %q, %v", command, output, err)
 		}
 		if len(service.passwords) != 0 {
 			t.Fatalf("%s -h calls the vault", command)
 		}
-		if _, err = run(&fakeVault{}, &fakePrompt{}, command, "-unknown"); err == nil {
+		if _, err = run(t, &fakeVault{}, &fakePrompt{}, command, "-unknown"); err == nil {
 			t.Fatalf("%s with an unknown flag error = nil", command)
 		}
 	}
@@ -172,7 +176,7 @@ func TestCommandHelp(t *testing.T) {
 
 func TestRegister(t *testing.T) {
 	service, prompt := &fakeVault{}, &fakePrompt{answers: []string{"gopher", "master", "master"}}
-	output, err := runWithPassword("", service, prompt, "register")
+	output, err := runWithPassword(t, "", service, prompt, "register")
 	if err != nil || !strings.Contains(output, "Registered as gopher") || !strings.Contains(output, "cannot be restored") {
 		t.Fatalf("register = %q, %v", output, err)
 	}
@@ -184,7 +188,7 @@ func TestRegister(t *testing.T) {
 	}
 
 	service, prompt = &fakeVault{}, &fakePrompt{}
-	if _, err = run(service, prompt, "register", "-l", "gopher"); err != nil || len(prompt.labels) != 0 || service.passwords[0] != "master" {
+	if _, err = run(t, service, prompt, "register", "-l", "gopher"); err != nil || len(prompt.labels) != 0 || service.passwords[0] != "master" {
 		t.Fatalf("register with a flag and an environment password: %v, questions %v", err, prompt.labels)
 	}
 
@@ -202,7 +206,7 @@ func TestRegister(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			service := &fakeVault{err: test.err}
-			if _, err := runWithPassword("", service, &fakePrompt{answers: test.answers}, "register"); err == nil {
+			if _, err := runWithPassword(t, "", service, &fakePrompt{answers: test.answers}, "register"); err == nil {
 				t.Fatal("register error = nil")
 			}
 			if test.err == nil && len(service.passwords) != 0 {
@@ -214,44 +218,44 @@ func TestRegister(t *testing.T) {
 
 func TestLoginLogoutSync(t *testing.T) {
 	service, prompt := &fakeVault{}, &fakePrompt{answers: []string{"gopher", "master"}}
-	output, err := runWithPassword("", service, prompt, "login")
+	output, err := runWithPassword(t, "", service, prompt, "login")
 	if err != nil || !strings.Contains(output, "Logged in as gopher") || service.login != "gopher" || service.passwords[0] != "master" {
 		t.Fatalf("login = %q, %v", output, err)
 	}
-	if _, err = runWithPassword("", &fakeVault{}, &fakePrompt{}, "login"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{}, &fakePrompt{}, "login"); err == nil {
 		t.Fatal("login without answers error = nil")
 	}
-	if _, err = runWithPassword("", &fakeVault{}, &fakePrompt{answers: []string{"gopher"}}, "login"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{}, &fakePrompt{answers: []string{"gopher"}}, "login"); err == nil {
 		t.Fatal("login without a password error = nil")
 	}
-	if _, err = run(&fakeVault{err: user.ErrInvalidCredentials}, &fakePrompt{}, "login", "-l", "gopher"); !errors.Is(err, user.ErrInvalidCredentials) {
+	if _, err = run(t, &fakeVault{err: user.ErrInvalidCredentials}, &fakePrompt{}, "login", "-l", "gopher"); !errors.Is(err, user.ErrInvalidCredentials) {
 		t.Fatalf("login error = %v", err)
 	}
 
 	service = &fakeVault{}
-	if output, err = run(service, &fakePrompt{}, "logout", "-force"); err != nil || !service.force || !strings.Contains(output, "Logged out") {
+	if output, err = run(t, service, &fakePrompt{}, "logout", "-force"); err != nil || !service.force || !strings.Contains(output, "Logged out") {
 		t.Fatalf("logout = %q, %v", output, err)
 	}
-	if _, err = run(&fakeVault{err: secret.ErrUnsyncedChanges}, &fakePrompt{}, "logout"); !errors.Is(err, secret.ErrUnsyncedChanges) {
+	if _, err = run(t, &fakeVault{err: vault.ErrUnsyncedChanges}, &fakePrompt{}, "logout"); !errors.Is(err, vault.ErrUnsyncedChanges) {
 		t.Fatalf("logout error = %v", err)
 	}
 
 	service = &fakeVault{syncResult: vault.SyncResult{Pulled: 2, Pushed: 3}}
-	if output, err = run(service, &fakePrompt{}, "sync"); err != nil || output != "Synchronized: 2 received, 3 sent\n" {
+	if output, err = run(t, service, &fakePrompt{}, "sync"); err != nil || output != "Synchronized: 2 received, 3 sent\n" {
 		t.Fatalf("sync = %q, %v", output, err)
 	}
 	service = &fakeVault{syncResult: vault.SyncResult{Conflicts: 1, Pending: 2}}
-	if output, err = run(service, &fakePrompt{}, "sync"); err != nil || !strings.Contains(output, "Conflicts: 1") || !strings.Contains(output, "Not sent: 2") {
+	if output, err = run(t, service, &fakePrompt{}, "sync"); err != nil || !strings.Contains(output, "Conflicts: 1") || !strings.Contains(output, "Not sent: 2") {
 		t.Fatalf("sync with a conflict = %q, %v", output, err)
 	}
-	_, err = run(&fakeVault{err: user.ErrUnauthenticated}, &fakePrompt{}, "sync")
+	_, err = run(t, &fakeVault{err: user.ErrUnauthenticated}, &fakePrompt{}, "sync")
 	if !errors.Is(err, user.ErrUnauthenticated) || !strings.Contains(err.Error(), "gophkeeper login") {
 		t.Fatalf("sync error = %v", err)
 	}
-	if _, err = run(&fakeVault{err: errors.New("failure")}, &fakePrompt{}, "sync"); err == nil {
+	if _, err = run(t, &fakeVault{err: errors.New("failure")}, &fakePrompt{}, "sync"); err == nil {
 		t.Fatal("sync error = nil")
 	}
-	if _, err = runWithPassword("", &fakeVault{}, &fakePrompt{}, "sync"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{}, &fakePrompt{}, "sync"); err == nil {
 		t.Fatal("sync without a password error = nil")
 	}
 }
@@ -270,8 +274,9 @@ func TestAdd(t *testing.T) {
 		labels  []string
 	}{
 		{
-			name: "login with flags", args: []string{"login", "-name", "site", "-meta", "work", "-login", "gopher", "-password", "secret"},
-			want: secret.Secret{Name: "site", Metadata: "work", Kind: secret.KindCredentials, Credentials: secret.Credentials{Login: "gopher", Password: "secret"}},
+			name: "login with flags", args: []string{"login", "-name", "site", "-meta", "work", "-login", "gopher"}, answers: []string{"secret"},
+			want:   secret.Secret{Name: "site", Metadata: "work", Kind: secret.KindCredentials, Credentials: secret.Credentials{Login: "gopher", Password: "secret"}},
+			labels: []string{"Password: "},
 		},
 		{
 			name: "login with questions", args: []string{"login"}, answers: []string{"site", "gopher", "secret"},
@@ -295,8 +300,9 @@ func TestAdd(t *testing.T) {
 			want: secret.Secret{Name: "key", Kind: secret.KindBinary, Binary: secret.Binary{Filename: "data.bin", Content: []byte{0, 1, 2}}},
 		},
 		{
-			name: "card with flags", args: []string{"card", "-name", "card", "-number", "4111 1111 1111 1111", "-holder", "GOPHER", "-expiry", "12/30", "-cvv", "123"},
-			want: secret.Secret{Name: "card", Kind: secret.KindCard, Card: secret.Card{Number: "4111111111111111", Holder: "GOPHER", Expiry: "12/30", CVV: "123"}},
+			name: "card with flags", args: []string{"card", "-name", "card", "-holder", "GOPHER", "-expiry", "12/30"}, answers: []string{"4111 1111 1111 1111", "123"},
+			want:   secret.Secret{Name: "card", Kind: secret.KindCard, Card: secret.Card{Number: "4111111111111111", Holder: "GOPHER", Expiry: "12/30", CVV: "123"}},
+			labels: []string{"Card number: ", "CVV: "},
 		},
 		{
 			name: "card with questions", args: []string{"card", "-name", "card"}, answers: []string{"4111-1111-1111-1111", "GOPHER", "12/30", ""},
@@ -307,7 +313,7 @@ func TestAdd(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			service, prompt := &fakeVault{}, &fakePrompt{answers: test.answers}
-			output, err := run(service, prompt, append([]string{"add"}, test.args...)...)
+			output, err := run(t, service, prompt, append([]string{"add"}, test.args...)...)
 			if err != nil || !strings.Contains(output, "Added "+test.want.Name+" ("+noteID.String()+")") {
 				t.Fatalf("add = %q, %v", output, err)
 			}
@@ -323,6 +329,13 @@ func TestAdd(t *testing.T) {
 
 func TestAddErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
+	large := filepath.Join(t.TempDir(), "large.bin")
+	if err := os.WriteFile(large, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, maxFileSize+1); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name    string
 		args    []string
@@ -332,28 +345,31 @@ func TestAddErrors(t *testing.T) {
 		{name: "no kind"},
 		{name: "unknown kind", args: []string{"otp"}},
 		{name: "extra argument", args: []string{"text", "-name", "note", "-text", "text", "extra"}},
-		{name: "flag of another kind", args: []string{"text", "-name", "note", "-password", "secret"}},
+		{name: "flag of another kind", args: []string{"text", "-name", "note", "-login", "gopher"}},
+		{name: "password flag", args: []string{"login", "-name", "site", "-password", "secret"}},
+		{name: "card number flag", args: []string{"card", "-name", "card", "-number", "4111111111111111"}},
+		{name: "cvv flag", args: []string{"card", "-name", "card", "-cvv", "123"}},
+		{name: "too large file", args: []string{"binary", "-name", "key", "-file", large}},
 		{name: "text and file", args: []string{"text", "-name", "note", "-text", "text", "-file", missing}},
 		{name: "missing file", args: []string{"binary", "-name", "key", "-file", missing}},
 		{name: "binary without a file", args: []string{"binary", "-name", "key"}},
-		{name: "invalid card number flag", args: []string{"card", "-name", "card", "-number", "1"}},
 		{name: "invalid card number answer", args: []string{"card", "-name", "card"}, answers: []string{"1"}},
-		{name: "invalid card expiry", args: []string{"card", "-name", "card", "-number", "4111111111111111", "-holder", "GOPHER", "-expiry", "2030", "-cvv", "123"}},
+		{name: "invalid card expiry", args: []string{"card", "-name", "card", "-holder", "GOPHER", "-expiry", "2030"}, answers: []string{"4111111111111111", "123"}},
 		{name: "empty name", args: []string{"text", "-name", "", "-text", "text"}},
 		{name: "no name answer", args: []string{"text", "-text", "text"}},
 		{name: "no login answer", args: []string{"login", "-name", "site"}},
 		{name: "no password answer", args: []string{"login", "-name", "site", "-login", "gopher"}},
 		{name: "no text answer", args: []string{"text", "-name", "note"}},
 		{name: "no card number answer", args: []string{"card", "-name", "card"}},
-		{name: "no holder answer", args: []string{"card", "-name", "card", "-number", "4111111111111111"}},
-		{name: "no expiry answer", args: []string{"card", "-name", "card", "-number", "4111111111111111", "-holder", "GOPHER"}},
-		{name: "no cvv answer", args: []string{"card", "-name", "card", "-number", "4111111111111111", "-holder", "GOPHER", "-expiry", "12/30"}},
-		{name: "vault failure", args: []string{"text", "-name", "note", "-text", "text"}, err: secret.ErrNotLoggedIn},
+		{name: "no holder answer", args: []string{"card", "-name", "card"}, answers: []string{"4111111111111111"}},
+		{name: "no expiry answer", args: []string{"card", "-name", "card", "-holder", "GOPHER"}, answers: []string{"4111111111111111"}},
+		{name: "no cvv answer", args: []string{"card", "-name", "card", "-holder", "GOPHER", "-expiry", "12/30"}, answers: []string{"4111111111111111"}},
+		{name: "vault failure", args: []string{"text", "-name", "note", "-text", "text"}, err: vault.ErrNotLoggedIn},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			service := &fakeVault{err: test.err}
-			if _, err := run(service, &fakePrompt{answers: test.answers}, append([]string{"add"}, test.args...)...); err == nil {
+			if _, err := run(t, service, &fakePrompt{answers: test.answers}, append([]string{"add"}, test.args...)...); err == nil {
 				t.Fatal("add error = nil")
 			}
 			if test.err == nil && len(service.passwords) != 0 {
@@ -361,13 +377,13 @@ func TestAddErrors(t *testing.T) {
 			}
 		})
 	}
-	if _, err := runWithPassword("", &fakeVault{}, &fakePrompt{}, "add", "text", "-name", "note", "-text", "text"); err == nil {
+	if _, err := runWithPassword(t, "", &fakeVault{}, &fakePrompt{}, "add", "text", "-name", "note", "-text", "text"); err == nil {
 		t.Fatal("add without a master password error = nil")
 	}
 }
 
 func TestList(t *testing.T) {
-	output, err := run(&fakeVault{items: testItems()}, &fakePrompt{}, "list")
+	output, err := run(t, &fakeVault{items: testItems()}, &fakePrompt{}, "list")
 	if err != nil {
 		t.Fatalf("list error = %v", err)
 	}
@@ -385,13 +401,13 @@ func TestList(t *testing.T) {
 		t.Fatalf("list shows secret data: %q", output)
 	}
 
-	if output, err = run(&fakeVault{}, &fakePrompt{}, "list"); err != nil || output != "No secrets\n" {
+	if output, err = run(t, &fakeVault{}, &fakePrompt{}, "list"); err != nil || output != "No secrets\n" {
 		t.Fatalf("empty list = %q, %v", output, err)
 	}
-	if _, err = run(&fakeVault{err: secret.ErrInvalidPassword}, &fakePrompt{}, "list"); !errors.Is(err, secret.ErrInvalidPassword) {
+	if _, err = run(t, &fakeVault{err: vault.ErrInvalidPassword}, &fakePrompt{}, "list"); !errors.Is(err, vault.ErrInvalidPassword) {
 		t.Fatalf("list error = %v", err)
 	}
-	if _, err = runWithPassword("", &fakeVault{}, &fakePrompt{}, "list"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{}, &fakePrompt{}, "list"); err == nil {
 		t.Fatal("list without a master password error = nil")
 	}
 }
@@ -409,7 +425,7 @@ func TestGet(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			output, err := run(&fakeVault{items: testItems()}, &fakePrompt{}, append([]string{"get"}, test.args...)...)
+			output, err := run(t, &fakeVault{items: testItems()}, &fakePrompt{}, append([]string{"get"}, test.args...)...)
 			if err != nil || output != test.want {
 				t.Fatalf("get = %q, %v, want %q", output, err, test.want)
 			}
@@ -423,7 +439,7 @@ func TestGet(t *testing.T) {
 		} else {
 			args = append(args, target, "key")
 		}
-		output, err := run(&fakeVault{items: testItems()}, &fakePrompt{}, args...)
+		output, err := run(t, &fakeVault{items: testItems()}, &fakePrompt{}, args...)
 		if err != nil || !strings.Contains(output, "Saved to "+target) {
 			t.Fatalf("%v = %q, %v", args, output, err)
 		}
@@ -431,6 +447,33 @@ func TestGet(t *testing.T) {
 		if err != nil || !bytes.Equal(content, []byte{0, 1, 2}) {
 			t.Fatalf("saved file = %v, %v", content, err)
 		}
+	}
+}
+
+func TestGetReplacesFilePermissions(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "saved")
+	if err := os.WriteFile(target, []byte("old content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, &fakeVault{items: testItems()}, &fakePrompt{}, "get", "key", "-o", target); err != nil {
+		t.Fatalf("get error = %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); runtime.GOOS != "windows" && mode != outputFileMode {
+		t.Fatalf("saved file mode = %o, want %o", mode, outputFileMode)
+	}
+	if content, err := os.ReadFile(target); err != nil || !bytes.Equal(content, []byte{0, 1, 2}) {
+		t.Fatalf("saved file = %v, %v", content, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(target))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("directory has temporary files left: %v, %v", entries, err)
 	}
 }
 
@@ -446,24 +489,25 @@ func TestGetErrors(t *testing.T) {
 		{name: "not found", args: []string{"missing"}},
 		{name: "output for text", args: []string{"note", "-o", "file"}},
 		{name: "output to a missing directory", args: []string{"key", "-o", filepath.Join(t.TempDir(), "missing", "file")}},
-		{name: "vault failure", args: []string{"note"}, err: secret.ErrInvalidPassword},
+		{name: "vault failure", args: []string{"note"}, err: vault.ErrInvalidPassword},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			service := &fakeVault{items: testItems(), err: test.err}
-			if _, err := run(service, &fakePrompt{}, append([]string{"get"}, test.args...)...); err == nil {
+			if _, err := run(t, service, &fakePrompt{}, append([]string{"get"}, test.args...)...); err == nil {
 				t.Fatal("get error = nil")
 			}
 		})
 	}
-	if _, err := runWithPassword("", &fakeVault{items: testItems()}, &fakePrompt{}, "get", "note"); err == nil {
+	if _, err := runWithPassword(t, "", &fakeVault{items: testItems()}, &fakePrompt{}, "get", "note"); err == nil {
 		t.Fatal("get without a master password error = nil")
 	}
 }
 
 func TestEdit(t *testing.T) {
 	service := &fakeVault{items: testItems()}
-	output, err := run(service, &fakePrompt{}, "edit", "site", "-password", "changed", "-meta", "home")
+	prompt := &fakePrompt{answers: []string{"changed"}}
+	output, err := run(t, service, prompt, "edit", "site", "-password", "-meta", "home")
 	if err != nil || !strings.Contains(output, "Updated site") {
 		t.Fatalf("edit = %q, %v", output, err)
 	}
@@ -471,62 +515,74 @@ func TestEdit(t *testing.T) {
 	if service.updatedID != siteID || !reflect.DeepEqual(service.updated, want) {
 		t.Fatalf("updated secret = %s %+v, want %+v", service.updatedID, service.updated, want)
 	}
+	if !reflect.DeepEqual(prompt.labels, []string{"Password: "}) {
+		t.Fatalf("questions = %v", prompt.labels)
+	}
 
 	service = &fakeVault{items: testItems()}
-	if _, err = run(service, &fakePrompt{}, "edit", "-name", "renamed", "-number", "5555555555554444", cardID.String()); err != nil {
+	if _, err = run(t, service, &fakePrompt{answers: []string{"5555555555554444"}}, "edit", "-name", "renamed", "-number", cardID.String()); err != nil {
 		t.Fatalf("edit error = %v", err)
 	}
 	if service.updated.Name != "renamed" || service.updated.Card.Number != "5555555555554444" || service.updated.Card.CVV != "123" {
 		t.Fatalf("updated secret = %+v", service.updated)
 	}
+	service = &fakeVault{items: testItems()}
+	if _, err = run(t, service, &fakePrompt{answers: []string{"999"}}, "edit", "card", "-cvv"); err != nil || service.updated.Card.CVV != "999" {
+		t.Fatalf("edit cvv = %+v, %v", service.updated, err)
+	}
 
 	tests := []struct {
 		name      string
 		args      []string
+		answers   []string
 		err       error
 		updateErr error
 	}{
 		{name: "no name", args: []string{"-text", "text"}},
 		{name: "no flags", args: []string{"note"}},
-		{name: "flag of another kind", args: []string{"note", "-password", "secret"}},
-		{name: "invalid card number", args: []string{"card", "-number", "1"}},
+		{name: "flag of another kind", args: []string{"note", "-password"}},
+		{name: "password value in arguments", args: []string{"site", "-password", "secret"}},
+		{name: "invalid card number", args: []string{"card", "-number"}, answers: []string{"1"}},
+		{name: "no password answer", args: []string{"site", "-password"}},
+		{name: "no card number answer", args: []string{"card", "-number"}},
+		{name: "no cvv answer", args: []string{"card", "-cvv"}},
 		{name: "not found", args: []string{"missing", "-text", "text"}},
-		{name: "vault failure", args: []string{"note", "-text", "text"}, err: secret.ErrInvalidPassword},
+		{name: "vault failure", args: []string{"note", "-text", "text"}, err: vault.ErrInvalidPassword},
 		{name: "update failure", args: []string{"note", "-text", ""}, updateErr: secret.ErrEmptyData},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			service := &fakeVault{items: testItems(), err: test.err, updateErr: test.updateErr}
-			if _, err := run(service, &fakePrompt{}, append([]string{"edit"}, test.args...)...); err == nil {
+			if _, err := run(t, service, &fakePrompt{answers: test.answers}, append([]string{"edit"}, test.args...)...); err == nil {
 				t.Fatal("edit error = nil")
 			}
 		})
 	}
-	if _, err = runWithPassword("", &fakeVault{items: testItems()}, &fakePrompt{}, "edit", "note", "-text", "text"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{items: testItems()}, &fakePrompt{}, "edit", "note", "-text", "text"); err == nil {
 		t.Fatal("edit without a master password error = nil")
 	}
 }
 
 func TestDelete(t *testing.T) {
 	service := &fakeVault{}
-	output, err := run(service, &fakePrompt{}, "delete", "note")
+	output, err := run(t, service, &fakePrompt{}, "delete", "note")
 	if err != nil || service.deleted != "note" || !strings.Contains(output, "Deleted note") {
 		t.Fatalf("delete = %q, %v", output, err)
 	}
-	if _, err = run(&fakeVault{}, &fakePrompt{}, "delete"); err == nil {
+	if _, err = run(t, &fakeVault{}, &fakePrompt{}, "delete"); err == nil {
 		t.Fatal("delete without a name error = nil")
 	}
-	if _, err = run(&fakeVault{err: secret.ErrNotFound}, &fakePrompt{}, "delete", "missing"); !errors.Is(err, secret.ErrNotFound) {
+	if _, err = run(t, &fakeVault{err: vault.ErrNotFound}, &fakePrompt{}, "delete", "missing"); !errors.Is(err, vault.ErrNotFound) {
 		t.Fatalf("delete error = %v", err)
 	}
-	if _, err = runWithPassword("", &fakeVault{}, &fakePrompt{}, "delete", "note"); err == nil {
+	if _, err = runWithPassword(t, "", &fakeVault{}, &fakePrompt{}, "delete", "note"); err == nil {
 		t.Fatal("delete without a master password error = nil")
 	}
 }
 
 func TestMasterPasswordQuestion(t *testing.T) {
 	service, prompt := &fakeVault{items: testItems()}, &fakePrompt{answers: []string{"asked"}}
-	if _, err := runWithPassword("", service, prompt, "list"); err != nil {
+	if _, err := runWithPassword(t, "", service, prompt, "list"); err != nil {
 		t.Fatalf("list error = %v", err)
 	}
 	if !reflect.DeepEqual(prompt.labels, []string{"Master password: "}) || service.passwords[0] != "asked" {

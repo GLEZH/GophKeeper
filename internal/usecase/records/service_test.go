@@ -61,7 +61,7 @@ func TestServiceSave(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakeStore{result: record.Record{Version: test.version + 1}}
-			got, err := NewService(store).Save(context.Background(), 1, test.id, test.payload, test.version)
+			got, err := NewService(store).Save(t.Context(), 1, test.id, test.payload, test.version)
 			if !errors.Is(err, test.wantErr) {
 				t.Fatalf("Save() error = %v, want %v", err, test.wantErr)
 			}
@@ -78,7 +78,7 @@ func TestServiceSave(t *testing.T) {
 	}
 
 	store := &fakeStore{err: record.ErrVersionConflict}
-	if _, err := NewService(store).Save(context.Background(), 1, testID, []byte("payload"), 1); !errors.Is(err, record.ErrVersionConflict) {
+	if _, err := NewService(store).Save(t.Context(), 1, testID, []byte("payload"), 1); !errors.Is(err, record.ErrVersionConflict) {
 		t.Fatalf("Save() error = %v", err)
 	}
 }
@@ -86,15 +86,15 @@ func TestServiceSave(t *testing.T) {
 func TestServiceDelete(t *testing.T) {
 	store := &fakeStore{result: record.Record{Deleted: true}}
 	service := NewService(store)
-	got, err := service.Delete(context.Background(), 1, testID, 2)
+	got, err := service.Delete(t.Context(), 1, testID, 2)
 	if err != nil || !got.Deleted || store.id != testID {
 		t.Fatalf("Delete() = %+v, %v", got, err)
 	}
-	if _, err = service.Delete(context.Background(), 1, "record", 2); !errors.Is(err, record.ErrInvalidID) {
+	if _, err = service.Delete(t.Context(), 1, "record", 2); !errors.Is(err, record.ErrInvalidID) {
 		t.Fatalf("Delete() error = %v", err)
 	}
 	for _, version := range []int64{0, -1} {
-		if _, err = service.Delete(context.Background(), 1, testID, version); !errors.Is(err, record.ErrInvalidVersion) {
+		if _, err = service.Delete(t.Context(), 1, testID, version); !errors.Is(err, record.ErrInvalidVersion) {
 			t.Fatalf("Delete() error = %v", err)
 		}
 	}
@@ -106,15 +106,15 @@ func TestServiceDelete(t *testing.T) {
 func TestServiceGet(t *testing.T) {
 	store := &fakeStore{result: record.Record{Payload: []byte("payload")}}
 	service := NewService(store)
-	got, err := service.Get(context.Background(), 1, testID)
+	got, err := service.Get(t.Context(), 1, testID)
 	if err != nil || string(got.Payload) != "payload" || store.id != testID {
 		t.Fatalf("Get() = %+v, %v", got, err)
 	}
-	if _, err = service.Get(context.Background(), 1, ""); !errors.Is(err, record.ErrInvalidID) {
+	if _, err = service.Get(t.Context(), 1, ""); !errors.Is(err, record.ErrInvalidID) {
 		t.Fatalf("Get() error = %v", err)
 	}
 	store.err = record.ErrNotFound
-	if _, err = service.Get(context.Background(), 1, testID); !errors.Is(err, record.ErrNotFound) {
+	if _, err = service.Get(t.Context(), 1, testID); !errors.Is(err, record.ErrNotFound) {
 		t.Fatalf("Get() error = %v", err)
 	}
 }
@@ -122,11 +122,11 @@ func TestServiceGet(t *testing.T) {
 func TestServiceChanges(t *testing.T) {
 	store := &fakeStore{items: []record.Record{{ID: testID, Version: 1, Revision: 7}}}
 	service := NewService(store)
-	items, revision, err := service.Changes(context.Background(), 1, 0)
+	items, revision, err := service.Changes(t.Context(), 1, 0)
 	if err != nil || len(items) != 1 || revision != 7 {
 		t.Fatalf("Changes() = %+v, %d, %v", items, revision, err)
 	}
-	if _, _, err = service.Changes(context.Background(), 1, -1); !errors.Is(err, record.ErrInvalidRevision) {
+	if _, _, err = service.Changes(t.Context(), 1, -1); !errors.Is(err, record.ErrInvalidRevision) {
 		t.Fatalf("Changes() error = %v", err)
 	}
 	if store.calls != 1 {

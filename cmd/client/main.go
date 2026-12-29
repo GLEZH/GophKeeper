@@ -12,8 +12,8 @@ import (
 	"syscall"
 
 	"github.com/GLEZH/GophKeeper/internal/app/client"
+	"github.com/GLEZH/GophKeeper/internal/buildinfo"
 	"github.com/GLEZH/GophKeeper/internal/config"
-	"github.com/GLEZH/GophKeeper/internal/presenter/cli"
 )
 
 var (
@@ -40,8 +40,12 @@ func run(args []string, in *os.File, out, prompts io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	build := cli.Build{Version: buildVersion, Date: buildDate, Commit: buildCommit}
-	application := client.New(cfg, build, in, out, prompts)
+	application := client.New(cfg, buildInfo(), in, out, prompts)
 	defer application.Close()
 	return application.Run(ctx, command)
+}
+
+// buildInfo collects the values that -ldflags set at build time
+func buildInfo() buildinfo.Info {
+	return buildinfo.Info{Version: buildVersion, Date: buildDate, Commit: buildCommit}
 }

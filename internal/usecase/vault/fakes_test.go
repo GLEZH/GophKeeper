@@ -166,8 +166,7 @@ func (f *fakeKeys) Derive(login, password string) (Keys, error) {
 	return Keys{Auth: "auth:" + password, Encryption: []byte(login + ":" + password)}, f.err
 }
 
-// fakeCipher keeps the key and the additional data next to the plaintext and
-// makes every sealed value unique like a random nonce does
+// fakeCipher stores the key and additional data next to the plaintext and makes each seal unique
 type fakeCipher struct {
 	sealErr error
 	seals   int

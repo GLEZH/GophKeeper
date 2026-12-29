@@ -49,9 +49,7 @@ func (n CardNumber) String() string {
 	return string(n)
 }
 
-// Card is bank card data
-//
-// Expiry has the MM/YY form, Expiry and CVV may be empty
+// Card is bank card data with an MM/YY expiry
 type Card struct {
 	Number CardNumber
 	Holder string
