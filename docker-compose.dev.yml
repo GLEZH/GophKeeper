@@ -1,0 +1,11 @@
+name: gophkeeper-dev
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${DB_USER:-gophkeeper}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-gophkeeper}
+      POSTGRES_DB: ${DB_TABLE_NAME:-gophkeeper}
+    ports:
+      - "${DB_PORT:-5432}:5432"

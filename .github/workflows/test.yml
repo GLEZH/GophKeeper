@@ -1,0 +1,46 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: golang:1.26
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: gophkeeper
+          POSTGRES_PASSWORD: gophkeeper
+          POSTGRES_DB: gophkeeper
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Test with race detector and coverage
+        env:
+          TEST_DATABASE_URI: postgres://gophkeeper:gophkeeper@postgres:5432/gophkeeper?sslmode=disable
+        run: make test-ci
+
+  staticlint:
+    runs-on: ubuntu-latest
+    container: golang:1.26
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run static analysis
+        run: make staticlint

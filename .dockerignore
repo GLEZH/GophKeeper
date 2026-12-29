@@ -1,0 +1,6 @@
+.git
+bin
+certs
+coverage.out
+.env
+.env.dev

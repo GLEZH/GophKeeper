@@ -1,0 +1,31 @@
+name: gophkeeper
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${DB_USER:-gophkeeper}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-gophkeeper}
+      POSTGRES_DB: ${DB_TABLE_NAME:-gophkeeper}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+
+  app:
+    build: .
+    restart: on-failure
+    environment:
+      RUN_ADDRESS: :3200
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-gophkeeper}
+      DB_PASSWORD: ${DB_PASSWORD:-gophkeeper}
+      DB_TABLE_NAME: ${DB_TABLE_NAME:-gophkeeper}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
+      TLS_CERT_FILE: /certs/cert.pem
+      TLS_KEY_FILE: /certs/key.pem
+    volumes:
+      - ${CERTS_DIR:-./certs}:/certs:ro
+    ports:
+      - "${RUN_PORT:-3200}:3200"
+    depends_on:
+      - postgres
